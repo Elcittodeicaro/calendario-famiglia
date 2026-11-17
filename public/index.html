@@ -214,6 +214,9 @@ body:not([data-view=chat]) .composer{display:none}
 /* ---------- fogli ---------- */
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.38);display:flex;align-items:flex-end;z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
 .overlay.open{opacity:1;pointer-events:auto}
+/* fogli che si aprono sopra altri fogli */
+#avSheet,#prompt,#itemSheet,#pickSheet{z-index:24}
+#choice{z-index:30}
 .sheet{width:100%;max-width:560px;margin:0 auto;background:var(--bg);border-radius:18px 18px 0 0;max-height:94vh;max-height:94dvh;overflow:auto;
   -webkit-overflow-scrolling:touch;transform:translateY(40px);transition:transform .25s ease;padding-bottom:calc(env(safe-area-inset-bottom) + 18px)}
 .overlay.open .sheet{transform:none}
@@ -259,6 +262,42 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
 .swatch{width:30px;height:30px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 2px rgba(255,255,255,.4)}
 .prow input{flex:1;min-width:0;border:0;background:transparent;padding:6px 0;outline:none}
 .prow .x{width:30px;height:30px;border-radius:50%;color:var(--muted);font-size:18px}
+.prow .swatch{width:24px;height:24px}
+/* avatar */
+.av{width:22px;height:22px;border-radius:50%;display:inline-grid;place-items:center;font-size:14px;line-height:1;flex:none;vertical-align:middle;
+  background:color-mix(in srgb,var(--c,#868e96) 22%,var(--card));object-fit:cover;overflow:hidden}
+.av-ini{background:var(--c,#868e96);color:#fff;font-weight:700;font-size:11px}
+.av.xs{width:18px;height:18px;font-size:12px}
+.av.xs.av-ini{font-size:10px}
+.av.md{width:30px;height:30px;font-size:18px}
+.av.lg{width:40px;height:40px;font-size:24px}
+.av.claude{background:linear-gradient(135deg,#d97757,#e8590c);color:#fff}
+.chip.has-av{display:inline-flex;align-items:center;gap:4px;padding-left:3px}
+.fchip .av{margin-left:-6px}
+.pick{display:inline-flex;align-items:center;gap:6px}
+.pick .av{margin-left:-6px}
+.ev-care .av{margin:-2px 1px 0}
+.msg-row{display:flex;gap:6px;align-items:flex-end;max-width:100%}
+.msg:not(.mine) .msg-by{margin-left:42px}
+.avbtn{border-radius:50%;flex:none}
+.av-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;padding:12px 16px}
+.av-grid button{font-size:28px;height:48px;border-radius:12px;background:var(--card)}
+.me-pick{display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px}
+/* spesa */
+.sp-card{background:var(--card);border-radius:12px;padding:12px 14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.sp-title{font-size:13px;font-weight:600;color:var(--muted);margin-bottom:8px}
+.sp-chips{display:flex;flex-wrap:wrap;gap:6px}
+.sp-chip{font-size:14px;font-weight:600;padding:6px 10px;border-radius:99px;background:var(--soft)}
+.sp-chip small{font-weight:500;color:var(--muted)}
+.sp-month{display:flex;justify-content:space-between;align-items:center;width:100%;font-size:15px;font-weight:600;padding-top:10px;margin-top:10px;border-top:1px solid var(--line);text-align:left}
+.sp-month small{color:var(--muted);font-weight:500}
+.sp-hint{font-size:14px;color:var(--muted)}
+.bar{height:8px;border-radius:4px;background:var(--soft);overflow:hidden;margin-top:4px}
+.bar i{display:block;height:100%;background:var(--ok)}
+.st-row{padding:10px 14px;border-bottom:1px solid var(--line)}
+.st-row:last-child{border-bottom:0}
+.st-line{display:flex;justify-content:space-between;gap:10px;font-size:15px}
+.st-line small{color:var(--muted)}
 .add-person{width:100%;padding:12px 14px;text-align:left;font-weight:600}
 .code-box{font-family:ui-monospace,Menlo,monospace;font-size:15px;letter-spacing:.04em;user-select:all;-webkit-user-select:all}
 
@@ -449,6 +488,24 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
   </div>
 </div>
 
+<!-- AVATAR -->
+<div class="overlay" id="avSheet">
+  <div class="sheet">
+    <div class="sheet-head"><button type="button" class="l" data-close>Annulla</button><h3>Avatar</h3><span></span></div>
+    <div class="av-grid" id="avGrid"></div>
+    <label class="btn-wide" style="cursor:pointer">📷 Scegli una foto<input type="file" accept="image/*" id="avFile" hidden></label>
+    <button type="button" class="btn-wide danger" id="avNone">Togli l'avatar</button>
+  </div>
+</div>
+
+<!-- SPESE DAGLI SCONTRINI -->
+<div class="overlay" id="spSheet">
+  <div class="sheet">
+    <div class="sheet-head"><button type="button" class="l" data-close>Chiudi</button><h3>Spesa</h3><span></span></div>
+    <div id="spBody"></div>
+  </div>
+</div>
+
 <!-- SCELTA / CONFERMA -->
 <div class="overlay choice" id="choice">
   <div class="sheet">
@@ -478,14 +535,18 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
       <button type="submit" class="r">Salva</button>
     </div>
     <div class="label">Su questo telefono sei</div>
-    <div class="group"><div class="row"><input name="me" placeholder="Il tuo nome" style="border:0;background:transparent;width:100%;outline:none"></div></div>
+    <div class="group">
+      <div class="row"><input name="me" placeholder="Il tuo nome" style="border:0;background:transparent;width:100%;outline:none"></div>
+      <div class="me-pick" id="mePick"></div>
+    </div>
+    <div class="hint">Scegli anche quale persona sei: serve per l'avatar nei messaggi.</div>
 
-    <div class="label">Persone e colori</div>
+    <div class="label">Persone, avatar e colori</div>
     <div class="group">
       <div id="peopleList"></div>
       <button type="button" class="add-person" id="addPerson">+ Aggiungi persona</button>
     </div>
-    <div class="hint">Tocca il pallino per cambiare colore. Puoi scrivere i nomi dei bimbi.</div>
+    <div class="hint">Tocca il cerchio a sinistra per scegliere un'emoji o una foto, il pallino piccolo per il colore.</div>
 
     <div class="label">Notifiche su questo telefono</div>
     <div class="group">
@@ -497,6 +558,10 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
     </div>
     <div class="hint">I promemoria seguono il campo «Avviso» di ogni impegno. Se ricevi già gli avvisi dal Calendario dell'iPhone, lasciali spenti qui per non averli doppi.</div>
     <button type="button" class="btn-wide" id="pushTest" hidden>Invia una notifica di prova</button>
+
+    <div class="label">Collega a Claude</div>
+    <div class="hint" style="margin-top:12px">Con Claude puoi chiedere «cosa abbiamo sabato?», aggiungere impegni a parole e <b>fotografare gli scontrini</b>. In Claude: Impostazioni › Connettori › Aggiungi › Personalizzato, e incolla l'indirizzo.</div>
+    <button type="button" class="btn-wide" id="claudeCopy">Copia l'indirizzo per Claude</button>
 
     <div class="label">Calendario dell'iPhone</div>
     <a class="btn-wide" id="icsBtn" href="#">Aggiungi al Calendario dell'iPhone</a>
@@ -639,6 +704,15 @@ async function load(force = false) {
 // ---------- impegni e ripetizioni ----------
 const people = () => (st.settings && st.settings.people) || [];
 const person = id => people().find(p => p.id === id);
+// Avatar: foto, emoji o iniziale colorata
+function avHtml(p, size = '') {
+  if (!p) return '';
+  const a = p.avatar || '';
+  if (a.startsWith('data:image/')) return `<img class="av ${size}" src="${a}" alt="">`;
+  if (a) return `<span class="av ${size}" style="--c:${p.color}">${esc(a)}</span>`;
+  return `<span class="av av-ini ${size}" style="--c:${p.color}">${esc((p.name || '?').trim().charAt(0).toUpperCase())}</span>`;
+}
+const personChip = p => p.avatar ? `<span class="chip has-av" style="--c:${p.color}">${avHtml(p, 'xs')}${esc(p.name)}</span>` : `<span class="chip" style="--c:${p.color}">${esc(p.name)}</span>`;
 const evColor = e => { const p = (e.who || []).map(person).find(Boolean); return p ? p.color : '#868e96'; };
 const byTime = (a, b) => (a.allDay === b.allDay ? 0 : a.allDay ? -1 : 1) || (a.start || '').localeCompare(b.start || '') || a.title.localeCompare(b.title);
 
@@ -730,7 +804,7 @@ function tasksBetween(from, to) {
 }
 function taskHtml(t) {
   const list = st.lists.find(l => l.id === t.list), late = t.due < todayStr();
-  const chips = (t.care || []).map(person).filter(Boolean).map(p => `<span class="chip" style="--c:${p.color}">${esc(p.name)}</span>`).join('');
+  const chips = (t.care || []).map(person).filter(Boolean).map(personChip).join('');
   const what = late ? `In ritardo · era per ${esc(dueShort(t.due))}` : `Da fare${t.dueTime ? ' entro le ' + esc(t.dueTime) : ''}`;
   return `<div class="task${late ? ' late' : ''}" data-task="${esc(t._key)}">
     <button class="check" data-tcheck aria-label="Fatto"></button>
@@ -745,7 +819,7 @@ function evHtml(e) {
   else if (multi && first) time = `<b>${esc(e.start)}</b><small>inizio</small>`;
   else if (multi && last) time = e.end ? `<small>fino alle</small><b>${esc(e.end)}</b>` : '<span class="allday">Tutto il giorno</span>';
   else time = `<b>${esc(e.start)}</b>${e.end ? `<small>${esc(e.end)}</small>` : ''}`;
-  const chips = (e.who || []).map(person).filter(Boolean).map(p => `<span class="chip" style="--c:${p.color}">${esc(p.name)}</span>`).join('');
+  const chips = (e.who || []).map(person).filter(Boolean).map(personChip).join('');
   const rep = e.repeat !== 'none' ? `<span class="rep">↻ ${REPEAT_LABEL[e.repeat] || ''}</span>`
     : multi ? `<span class="rep">↔ ${esc(rangeLabel(e.date, e.endDate))}</span>` : '';
   return `<div class="ev" role="button" tabindex="0" style="--c:${evColor(e)}" data-key="${esc(e._key)}" data-occ="${esc(e.occ)}">
@@ -756,15 +830,16 @@ function evHtml(e) {
     ${e.note ? `<div class="ev-note">${esc(e.note)}</div>` : ''}</div></div>`;
 }
 function careHtml(e) {
-  const names = (e.care || []).map(person).filter(Boolean).map(p => esc(p.name));
-  if (!names.length) return '';
+  const ps = (e.care || []).map(person).filter(Boolean);
+  if (!ps.length) return '';
+  const names = ps.map(p => `${p.avatar ? avHtml(p, 'xs') + ' ' : ''}<b>${esc(p.name)}</b>`);
   const list = names.length === 1 ? names[0] : names.slice(0, -1).join(', ') + ' e ' + names[names.length - 1];
-  return `<div class="ev-care">${names.length === 1 ? 'Ci pensa' : 'Ci pensano'} <b>${list}</b></div>`;
+  return `<div class="ev-care">${ps.length === 1 ? 'Ci pensa' : 'Ci pensano'} ${list}</div>`;
 }
 function renderFilters() {
   if (st.filter && !person(st.filter)) st.filter = '';
   $('#filters').innerHTML = `<button class="fchip${st.filter ? '' : ' on'}" data-f="">Tutti</button>` +
-    people().map(p => `<button class="fchip${st.filter === p.id ? ' on' : ''}" style="--c:${p.color}" data-f="${esc(p.id)}"><i></i>${esc(p.name)}</button>`).join('');
+    people().map(p => `<button class="fchip${st.filter === p.id ? ' on' : ''}" style="--c:${p.color}" data-f="${esc(p.id)}">${p.avatar ? avHtml(p, 'xs') : '<i></i>'}${esc(p.name)}</button>`).join('');
 }
 function renderMonth() {
   $('#monthTitle').innerHTML = cap(MONTHS[st.m]) + (st.y !== new Date().getFullYear() ? ` <span>${st.y}</span>` : '');
@@ -925,7 +1000,7 @@ function toast(msg) {
 const F = $('#evForm');
 let editing = null, whoSel = new Set(), careSel = new Set();
 const pickHtml = set => people().map(p =>
-  `<button type="button" class="pick${set.has(p.id) ? ' on' : ''}" style="--c:${p.color}" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('');
+  `<button type="button" class="pick${set.has(p.id) ? ' on' : ''}" style="--c:${p.color}" data-id="${esc(p.id)}">${p.avatar ? avHtml(p, 'xs') : ''}${esc(p.name)}</button>`).join('');
 function renderWho() { $('#whoPicker').innerHTML = pickHtml(whoSel); $('#carePicker').innerHTML = pickHtml(careSel); }
 [['#whoPicker', () => whoSel], ['#carePicker', () => careSel]].forEach(([sel, get]) => {
   $(sel).addEventListener('click', e => {
@@ -1069,8 +1144,13 @@ function curList() {
   if (!st.lists.some(l => l.id === st.listId)) st.listId = st.lists[0] ? st.lists[0].id : '';
   return st.listId;
 }
+const isSpesa = l => !!l && (l.id === 'spesa' || /spesa/i.test(l.name));
+async function loadSpesa() {
+  try { st.spesa = await api('spesa'); if (!anySheetOpen() && st.view === 'lists') renderLists(); } catch {}
+}
 async function loadLists() {
   inflight++; document.body.classList.add('syncing');
+  if (st.view === 'lists' && isSpesa(st.lists.find(l => l.id === curList()))) loadSpesa();
   try {
     const d = await api('lists');
     if (st.listBusy === 0) { st.lists = d.lists || DEFAULT_LISTS; st.items = d.items || []; persist(); }
@@ -1083,6 +1163,42 @@ async function loadLists() {
     if (--inflight <= 0) { inflight = 0; document.body.classList.remove('syncing'); }
   }
 }
+const euro = n => (n || 0).toLocaleString('it-IT', { style: 'currency', currency: 'EUR' });
+const pkey = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+function spesaHtml(open) {
+  const sp = st.spesa;
+  if (!sp) return '';
+  if (!sp.receipts) return `<div class="sp-card"><div class="sp-hint">📸 <b>Fotografa lo scontrino nell'app di Claude</b> e scrivi «registra questo scontrino»: le cose comprate si spuntano da sole e qui compariranno i suggerimenti. Prima collega Claude da ⚙︎.</div></div>`;
+  const openKeys = open.map(i => pkey(i.text));
+  const sugg = (sp.suggestions || []).filter(x => !openKeys.some(o => o && (o.includes(pkey(x.name)) || pkey(x.name).includes(o))));
+  const mName = MONTHS[Number(sp.month.month.slice(5, 7)) - 1];
+  return `<div class="sp-card">
+    ${sugg.length ? `<div class="sp-title">Di solito a quest'ora vi serve…</div><div class="sp-chips">${sugg.map(x =>
+      `<button class="sp-chip" data-sugg="${esc(x.name)}">+ ${esc(x.name)} <small>ogni ${x.every} g</small></button>`).join('')}</div>`
+      : '<div class="sp-hint">Per ora non manca niente di quello che comprate di solito. ✓</div>'}
+    <button class="sp-month" data-spstats><span>${cap(mName)}: ${euro(sp.month.total)} <small>· ${sp.month.count} scontrini${sp.month.previousTotal ? ` (mese prima ${euro(sp.month.previousTotal)})` : ''}</small></span><span>›</span></button>
+  </div>`;
+}
+function openSpesaStats() {
+  const sp = st.spesa; if (!sp) return;
+  const max = Math.max(1, ...sp.month.byCategory.map(c => c.total));
+  $('#spBody').innerHTML = `
+    <div class="label">Questo mese per reparto</div>
+    <div class="group">${sp.month.byCategory.length ? sp.month.byCategory.map(c => `<div class="st-row"><div class="st-line"><span>${esc(cap(c.cat || 'altro'))}</span><b>${euro(c.total)}</b></div><div class="bar"><i style="width:${Math.round(c.total / max * 100)}%"></i></div></div>`).join('') : '<div class="st-row sp-hint">Nessuno scontrino questo mese.</div>'}</div>
+    <div class="label">Cosa comprate più spesso</div>
+    <div class="group">${sp.frequent.length ? sp.frequent.map(f => `<div class="st-row st-line"><span>${esc(f.name)}</span><small>${f.times} volte · ogni ${f.every} giorni</small></div>`).join('') : '<div class="st-row sp-hint">Servono almeno due scontrini con lo stesso prodotto.</div>'}</div>
+    <div class="label">Ultimi scontrini</div>
+    <div class="group">${sp.recent.map(r => `<div class="st-row st-line"><span>${esc(r.store || 'Scontrino')} <small>· ${esc(dueShort(r.date))} · ${r.items} articoli</small></span><span><b>${euro(r.total)}</b><button type="button" class="xbtn" data-delreceipt="${esc(r._key)}" aria-label="Elimina">✕</button></span></div>`).join('')}</div>
+    <div class="hint">Se Claude ha letto male uno scontrino, eliminalo con ✕.</div>`;
+  openSheet($('#spSheet'));
+}
+$('#spBody').addEventListener('click', e => {
+  const b = e.target.closest('[data-delreceipt]'); if (!b) return;
+  choose('Eliminare questo scontrino?', [{ label: 'Elimina scontrino', danger: true, act: async () => {
+    try { await api('receipts?key=' + encodeURIComponent(b.dataset.delreceipt), { method: 'DELETE' }); st.spesa = await api('spesa'); openSpesaStats(); }
+    catch (err) { toast(netMsg(err)); }
+  } }]);
+});
 function itemSub(i) {
   const bits = [];
   if (i.due) {
@@ -1105,12 +1221,13 @@ function renderLists() {
   if (!list) { $('#listItems').innerHTML = '<div class="empty">Nessuna lista. Tocca "+ Nuova lista".</div>'; return; }
   const mine = st.items.filter(i => i.list === id);
   const open = mine.filter(i => !i.done).sort((a, b) => a.createdAt - b.createdAt);
+  const spesaCard = isSpesa(list) ? spesaHtml(open) : '';
   const done = mine.filter(i => i.done).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0));
   const row = i => `<div class="item${i.done ? ' done' : ''}" data-item="${esc(i._key)}">
     <button class="check" data-toggle aria-label="${i.done ? 'Da rifare' : 'Fatto'}">${i.done ? '✓' : ''}</button>
     <button class="txt" data-edit>${esc(i.text)}${itemSub(i)}</button></div>`;
-  let html = open.length ? `<div class="items">${open.map(row).join('')}</div>`
-    : `<div class="empty">${done.length ? 'Tutto fatto! 🎉' : 'Lista vuota: scrivi qui sopra per aggiungere.'}</div>`;
+  let html = spesaCard + (open.length ? `<div class="items">${open.map(row).join('')}</div>`
+    : `<div class="empty">${done.length ? 'Tutto fatto! 🎉' : 'Lista vuota: scrivi qui sopra per aggiungere.'}</div>`);
   if (done.length) html += `<div class="ls-sub"><span>Completati (${done.length})</span><button data-clear>Svuota</button></div><div class="items">${done.map(row).join('')}</div>`;
   html += `<div class="ls-actions"><button data-rename>Rinomina lista</button><button class="danger" data-dellist>Elimina lista</button></div>`;
   $('#listItems').innerHTML = html;
@@ -1164,7 +1281,14 @@ $('#addItemForm').addEventListener('submit', e => {
 $('#listsView').addEventListener('click', e => {
   const t = e.target;
   const tab = t.closest('[data-list]');
-  if (tab) { st.listId = tab.dataset.list; ls.set('lista', st.listId); return renderLists(); }
+  if (tab) { st.listId = tab.dataset.list; ls.set('lista', st.listId); if (isSpesa(st.lists.find(l => l.id === st.listId))) loadSpesa(); return renderLists(); }
+  const sg = t.closest('[data-sugg]');
+  if (sg) {
+    const list = curList(), id = newId();
+    const item = { id, list, text: sg.dataset.sugg, done: false, by: st.me, createdAt: Date.now(), doneAt: 0, _key: `li/${list}/${id}` };
+    return listOp(() => st.items.push(item), () => saveItem(item));
+  }
+  if (t.closest('[data-spstats]')) return openSpesaStats();
   if (t.closest('[data-newlist]')) return ask('Nuova lista', '', name => {
     const l = { id: newId(), name };
     listOp(() => { st.lists.push(l); st.listId = l.id; ls.set('lista', l.id); }, saveLists);
@@ -1306,9 +1430,12 @@ function renderChat(scrollEnd) {
     for (const m of st.msgs) {
       const t = new Date(m.at), day = ds(t), mine = m.deviceId === deviceId;
       if (day !== lastDay) { html += `<div class="chat-day">${esc(chatDay(day))}</div>`; lastDay = day; }
+      const who = m.pid === 'claude' || m.deviceId === 'claude' ? null : person(m.pid) || people().find(p => p.name.toLowerCase() === (m.by || '').toLowerCase());
+      const face = mine ? '' : (m.pid === 'claude' || m.deviceId === 'claude') ? '<span class="av md claude">✨</span>' : who ? avHtml(who, 'md') : `<span class="av md av-ini">${esc((m.by || '?').charAt(0).toUpperCase())}</span>`;
+      const bubble = `<div class="bubble">${m.text ? `<div class="msg-text">${esc(m.text)}</div>` : ''}${m.ref ? refHtml(m.ref) : ''}<span class="msg-time">${pad(t.getHours())}:${pad(t.getMinutes())}</span></div>`;
       html += `<div class="msg${mine ? ' mine' : ''}${m.pending ? ' pending' : ''}" data-msg="${esc(m._key)}">
         ${mine ? '' : `<div class="msg-by">${esc(m.by || '')}</div>`}
-        <div class="bubble">${m.text ? `<div class="msg-text">${esc(m.text)}</div>` : ''}${m.ref ? refHtml(m.ref) : ''}<span class="msg-time">${pad(t.getHours())}:${pad(t.getMinutes())}</span></div></div>`;
+        ${mine ? bubble : `<div class="msg-row">${face}${bubble}</div>`}</div>`;
     }
     $('#chatList').innerHTML = html;
   }
@@ -1333,11 +1460,11 @@ CF.addEventListener('submit', async e => {
   const text = CF.msg.value.trim(), it = st.chatRef;
   if (!text && !it) return;
   const id = newId(), ref = it ? { type: 'item', key: it._key, text: it.text } : null;
-  const tmp = { id, text, ref, by: st.me, deviceId, at: Date.now(), _key: 'tmp-' + id, pending: true };
+  const tmp = { id, text, ref, by: st.me, pid: ls.get('meId', ''), deviceId, at: Date.now(), _key: 'tmp-' + id, pending: true };
   st.msgs.push(tmp); CF.msg.value = ''; autoGrow(); setChatRef(null);
   renderChat(true);
   try {
-    const saved = await api('messages', { method: 'POST', body: JSON.stringify({ id, text, ref }) });
+    const saved = await api('messages', { method: 'POST', body: JSON.stringify({ id, text, ref, pid: ls.get('meId', '') }) });
     Object.assign(tmp, saved); delete tmp.pending;
     persist(); renderChat(false);
   } catch (err) {
@@ -1522,19 +1649,51 @@ const shareLink = () => `${location.origin}/?k=${encodeURIComponent(st.code)}`;
 const icsLink = () => `${location.origin}/calendario.ics?k=${encodeURIComponent(st.code)}`;
 $('#icsBtn').onclick = e => { e.preventDefault(); location.href = icsLink().replace(/^https?:/, 'webcal:'); };
 $('#icsCopy').onclick = async () => { try { await navigator.clipboard.writeText(icsLink()); toast('Link copiato'); } catch { toast(icsLink()); } };
+let meDraft = '';
 function renderPeople() {
   $('#peopleList').innerHTML = draft.map((p, i) => `<div class="prow">
-    <button type="button" class="swatch" style="background:${p.color}" data-i="${i}" aria-label="Cambia colore"></button>
+    <button type="button" class="avbtn" data-av="${i}" aria-label="Scegli avatar">${avHtml(p, 'lg')}</button>
     <input value="${esc(p.name)}" data-i="${i}" maxlength="30" placeholder="Nome">
+    <button type="button" class="swatch" style="background:${p.color}" data-i="${i}" aria-label="Cambia colore"></button>
     <button type="button" class="x" data-x="${i}" aria-label="Rimuovi">✕</button></div>`).join('');
+  $('#mePick').innerHTML = draft.map(p => `<button type="button" class="pick${meDraft === p.id ? ' on' : ''}" style="--c:${p.color}" data-me="${esc(p.id)}">${avHtml(p, 'xs')}${esc(p.name || '…')}</button>`).join('');
 }
+$('#mePick').addEventListener('click', e => { const b = e.target.closest('[data-me]'); if (!b) return; meDraft = meDraft === b.dataset.me ? '' : b.dataset.me; renderPeople(); });
+// --- scelta avatar ---
+const AV_EMOJI = ['👨', '👩', '🧔', '👱‍♀️', '👦', '👧', '👶', '🧒', '👴', '👵', '🐶', '🐱', '🦊', '🐻', '🐼', '🦁', '🐸', '🦄', '🐝', '🌟', '⚽', '🎨', '🎸', '🚲', '🏠', '❤️', '🌈', '🍕', '🚀', '👑'];
+let avIndex = -1;
+$('#avGrid').innerHTML = AV_EMOJI.map(e => `<button type="button" data-emoji="${e}">${e}</button>`).join('');
+$('#avGrid').addEventListener('click', e => {
+  const b = e.target.closest('[data-emoji]'); if (!b || avIndex < 0) return;
+  draft[avIndex].avatar = b.dataset.emoji; closeSheet($('#avSheet')); renderPeople();
+});
+$('#avNone').onclick = () => { if (avIndex >= 0) draft[avIndex].avatar = ''; closeSheet($('#avSheet')); renderPeople(); };
+// Foto: ritagliata al centro e ridotta a 96×96, così pesa pochi KB
+$('#avFile').addEventListener('change', e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = '';
+  if (!f || avIndex < 0) return;
+  const url = URL.createObjectURL(f), img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = c.height = 96;
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 96, 96);
+    URL.revokeObjectURL(url);
+    let q = 0.8, data = c.toDataURL('image/jpeg', q);
+    while (data.length > 22000 && q > 0.3) { q -= 0.15; data = c.toDataURL('image/jpeg', q); }
+    draft[avIndex].avatar = data; closeSheet($('#avSheet')); renderPeople();
+  };
+  img.onerror = () => toast('Foto non leggibile');
+  img.src = url;
+});
 $('#peopleList').addEventListener('click', e => {
+  const ab = e.target.closest('[data-av]');
+  if (ab) { avIndex = +ab.dataset.av; return openSheet($('#avSheet')); }
   const sw = e.target.closest('.swatch');
   if (sw) { const p = draft[sw.dataset.i]; p.color = PALETTE[(PALETTE.indexOf(p.color) + 1) % PALETTE.length]; renderPeople(); return; }
   const x = e.target.closest('[data-x]');
   if (x) { if (draft.length <= 1) return toast('Serve almeno una persona'); draft.splice(+x.dataset.x, 1); renderPeople(); }
 });
-$('#peopleList').addEventListener('input', e => { if (e.target.dataset.i != null) draft[e.target.dataset.i].name = e.target.value; });
+$('#peopleList').addEventListener('input', e => { if (e.target.dataset.i != null) { draft[e.target.dataset.i].name = e.target.value; $$('#mePick .pick')[e.target.dataset.i].lastChild.textContent = e.target.value || '…'; } });
 $('#addPerson').onclick = () => {
   const used = new Set(draft.map(p => p.color));
   draft.push({ id: 'p' + Date.now().toString(36), name: '', color: PALETTE.find(c => !used.has(c)) || PALETTE[0] });
@@ -1543,6 +1702,7 @@ $('#addPerson').onclick = () => {
 };
 $('#settingsBtn').onclick = () => {
   draft = people().map(p => ({ ...p }));
+  meDraft = ls.get('meId', '') || (people().find(p => p.name.toLowerCase() === (st.me || '').toLowerCase()) || {}).id || '';
   S.me.value = st.me;
   $('#codeBox').textContent = st.code;
   renderPeople();
@@ -1551,7 +1711,7 @@ $('#settingsBtn').onclick = () => {
 };
 S.addEventListener('submit', async e => {
   e.preventDefault();
-  st.me = S.me.value.trim() || st.me; ls.set('nome', st.me);
+  st.me = S.me.value.trim() || st.me; ls.set('nome', st.me); ls.set('meId', meDraft);
   const clean = draft.map(p => ({ ...p, name: p.name.trim() })).filter(p => p.name);
   if (!clean.length) return toast('Serve almeno una persona');
   try {
@@ -1559,6 +1719,14 @@ S.addEventListener('submit', async e => {
     persist(); closeSheet($('#setSheet')); toast('Salvato ✓');
   } catch (err) { if (err.auth) return logout('Il codice non è più valido.'); toast(netMsg(err)); }
 });
+$('#claudeCopy').onclick = async () => {
+  try {
+    const { url } = await api('claude');
+    if (!url) return toast('Collegamento non ancora attivo sul server');
+    try { await navigator.clipboard.writeText(url); toast('Indirizzo copiato: incollalo in Claude'); }
+    catch { choose(url, []); }
+  } catch (err) { toast(netMsg(err)); }
+};
 $('#shareBtn').onclick = async () => {
   const url = shareLink();
   const text = 'Il nostro calendario di famiglia. Aprilo con Safari, poi Condividi → "Aggiungi alla schermata Home".';

@@ -1,41 +1,23 @@
 import type { Config, Context } from "@netlify/functions";
 import { randomUUID, timingSafeEqual } from "node:crypto";
-import { store, readPrefix, whenLabel, subKey, vapidPublicKey, listSubs, sendPush, expand, addDays } from "../lib/shared.mts";
+import { store, readPrefix, subKey, vapidPublicKey, sendPush } from "../lib/shared.mts";
+import {
+  DEFAULT_SETTINGS, DEFAULT_LISTS, LIST_ID_RE, ITEM_KEY_RE, MONTH_RE, KEY_RE, RECEIPT_KEY_RE,
+  str, norm, readSpans, saveEvent, notifyChange, saveItem, postMessage, shoppingInsights, familyTz, todayIn, type Actor,
+} from "../lib/data.mts";
 
 // Tutti i dati stanno in un unico store privato del sito.
 // Chiavi:
 //   ev/AAAA-MM/<id>   eventi singoli, divisi per mese
 //   rec/<id>          eventi ricorrenti (ogni giorno / settimana / mese / anno)
-//   settings          persone e colori
+//   span/<dal>_<al>/<id>  eventi su più giorni
+//   settings          persone, colori e avatar
 //   li/<lista>/<id>   voci delle liste condivise, lists = elenco liste
+//   msg/<istante>-<id> messaggi
+//   buy/<data>_<id>   scontrini (registrati da Claude)
 //   push/<hash>       iscrizioni alle notifiche (una per telefono)
 //   remcache, remsent promemoria in arrivo / già inviati
-
-const DEFAULT_SETTINGS = {
-  people: [
-    { id: "papa", name: "Papà", color: "#2f6fde" },
-    { id: "mamma", name: "Mamma", color: "#d6336c" },
-    { id: "bimbi", name: "Bimbi", color: "#2b9a66" },
-    { id: "famiglia", name: "Famiglia", color: "#e8590c" },
-  ],
-};
-
-const DEFAULT_LISTS = [
-  { id: "spesa", name: "Spesa" },
-  { id: "dafare", name: "Da fare" },
-];
-const LIST_ID_RE = /^[a-z0-9-]{1,40}$/;
-const ITEM_KEY_RE = /^li\/[a-z0-9-]{1,40}\/[a-z0-9-]{6,40}$/;
-
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const TIME_RE = /^\d{2}:\d{2}$/;
-const MONTH_RE = /^\d{4}-\d{2}$/;
-const ID_RE = /^[a-z0-9-]{6,40}$/;
-const KEY_RE = /^(ev\/\d{4}-\d{2}|rec|span\/\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2})\/[a-z0-9-]{6,40}$/;
-const REPEATS = ["none", "daily", "weekly", "monthly", "yearly"];
-const ALERTS = ["none", "0", "15", "30", "60", "120", "1440", "morning"];
-const ids = (v: unknown) =>
-  Array.isArray(v) ? v.filter((w): w is string => typeof w === "string").slice(0, 12).map((w) => w.slice(0, 40)) : [];
+// Le regole dei dati stanno in ../lib/data.mts (condivise con il server MCP).
 
 const json = (data: unknown, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -52,92 +34,22 @@ function authorized(req: Request): boolean {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) : "");
-const validDate = (v: unknown) => typeof v === "string" && DATE_RE.test(v) && !isNaN(Date.parse(v + "T00:00:00Z"));
-
-function cleanEvent(body: any) {
-  const title = str(body.title, 120);
-  if (!title) throw new Error("Manca il titolo");
-  if (!validDate(body.date)) throw new Error("Data non valida");
-  const repeat = REPEATS.includes(body.repeat) ? body.repeat : "none";
-  const allDay = !!body.allDay;
-  const start = !allDay && TIME_RE.test(body.start) ? body.start : "";
-  const end = !allDay && start && TIME_RE.test(body.end) ? body.end : "";
-  // Più giorni (solo se non si ripete), al massimo un anno
-  const endDate =
-    repeat === "none" && validDate(body.endDate) && body.endDate > body.date &&
-    Date.parse(body.endDate) - Date.parse(body.date) <= 366 * 864e5 ? (body.endDate as string) : "";
-  return {
-    id: typeof body.id === "string" && ID_RE.test(body.id) ? body.id : randomUUID(),
-    title,
-    date: body.date as string,
-    endDate,
-    allDay: allDay || !start,
-    start,
-    end,
-    who: ids(body.who),
-    care: ids(body.care),
-    alert: ALERTS.includes(body.alert) ? body.alert : allDay || !start ? "morning" : "60",
-    note: str(body.note, 2000),
-    repeat,
-    until: repeat !== "none" && validDate(body.until) ? body.until : "",
-    skip: repeat !== "none" && Array.isArray(body.skip) ? body.skip.filter(validDate).slice(0, 1000) : [],
-    by: str(body.by, 40),
-    createdAt: typeof body.createdAt === "number" ? body.createdAt : Date.now(),
-    updatedAt: Date.now(),
-  };
-}
-
-const keyFor = (ev: { id: string; date: string; endDate?: string; repeat: string }) =>
-  ev.repeat !== "none" ? `rec/${ev.id}` : ev.endDate ? `span/${ev.date}_${ev.endDate}/${ev.id}` : `ev/${ev.date.slice(0, 7)}/${ev.id}`;
-
-// Impegni su più giorni che toccano l'intervallo [from, to] (le date sono nella chiave)
-async function readSpans(from: string, to: string) {
-  const s = store();
-  const { blobs } = await s.list({ prefix: "span/" });
-  const keys = blobs.map((b) => b.key).filter((k) => {
-    const m = /^span\/(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})\//.exec(k);
-    return m && m[1] <= to && m[2] >= from;
-  });
-  const items = await Promise.all(keys.map(async (k) => {
-    const v = await s.get(k, { type: "json" });
-    return v ? { ...(v as object), _key: k } : null;
-  }));
-  return items.filter(Boolean);
-}
-
-const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-
-// Avvisa gli altri telefoni quando un impegno viene aggiunto, cambiato o eliminato.
-async function notifyChange(req: Request, action: "add" | "edit" | "del", ev: any) {
-  const device = req.headers.get("x-device") || "";
+function actorOf(req: Request): Actor {
   let name = "";
   try { name = decodeURIComponent(req.headers.get("x-nome") || "").slice(0, 40); } catch {}
-  const subs = (await listSubs()).filter((x: any) => x.changes && x.deviceId !== device);
-  if (!subs.length) return;
-  const verb = { add: "ha aggiunto", edit: "ha modificato", del: "ha eliminato" }[action];
-  // Per gli impegni che si ripetono usa la prossima data, non quella d'inizio della serie.
-  let date = ev.date;
-  if (ev.repeat && ev.repeat !== "none") {
-    const today = new Date().toISOString().slice(0, 10);
-    date = expand(ev, today, addDays(today, 400))[0] || ev.date;
-  }
-  await Promise.all(
-    subs.map((sub: any) =>
-      sendPush(sub, {
-        title: `${name || "Qualcuno"} ${verb}`,
-        body: `${ev.title} · ${whenLabel({ ...ev, date })}`,
-        url: action === "del" ? "/" : `/?d=${date}`,
-        tag: `chg-${ev.id}`,
-      }),
-    ),
-  );
+  return { name, device: str(req.headers.get("x-device"), 40) };
 }
+
 const later = (context: Context, p: Promise<unknown>) => {
   const safe = p.catch((e) => console.log("errore notifica", e));
   if (context && typeof context.waitUntil === "function") context.waitUntil(safe);
   else return safe;
 };
+
+// Avatar: un'emoji corta oppure una piccola foto JPEG/PNG già ridotta dall'app
+const cleanAvatar = (v: unknown) =>
+  typeof v === "string" && (/^data:image\/(jpeg|png|webp);base64,[a-zA-Z0-9+/=]+$/.test(v) && v.length <= 24000 || (v.length <= 16 && !/[<>"'&]/.test(v)))
+    ? v : "";
 
 export default async (req: Request, context: Context) => {
   if (!authorized(req)) return json({ error: "Codice non valido" }, 401);
@@ -171,15 +83,9 @@ export default async (req: Request, context: Context) => {
     }
 
     if (route === "events" && req.method === "POST") {
-      const body = await req.json();
-      const ev = cleanEvent(body);
-      const key = keyFor(ev);
-      await s.setJSON(key, ev);
-      const oldKey = typeof body._key === "string" ? body._key : "";
-      if (oldKey && oldKey !== key && KEY_RE.test(oldKey)) await s.delete(oldKey);
-      await s.delete("remcache");
-      await later(context, notifyChange(req, oldKey ? "edit" : "add", ev));
-      return json({ ...ev, _key: key });
+      const { ev, notify } = await saveEvent(await req.json(), actorOf(req));
+      await later(context, notify);
+      return json(ev);
     }
 
     if (route === "events" && req.method === "DELETE") {
@@ -188,7 +94,7 @@ export default async (req: Request, context: Context) => {
       const old = await s.get(key, { type: "json" });
       await s.delete(key);
       await s.delete("remcache");
-      if (old) await later(context, notifyChange(req, "del", old));
+      if (old) await later(context, notifyChange(actorOf(req), "del", old));
       return json({ ok: true });
     }
 
@@ -215,31 +121,9 @@ export default async (req: Request, context: Context) => {
     }
 
     if (route === "messages" && req.method === "POST") {
-      const body = await req.json();
-      const text = str(body.text, 2000);
-      const r = body.ref;
-      const ref = r && r.type === "item" && typeof r.key === "string" && ITEM_KEY_RE.test(r.key)
-        ? { type: "item", key: r.key, text: str(r.text, 200) } : null;
-      if (!text && !ref) return json({ error: "Messaggio vuoto" }, 400);
-      let by = "";
-      try { by = decodeURIComponent(req.headers.get("x-nome") || "").slice(0, 40); } catch {}
-      const at = Date.now();
-      const msg = {
-        id: typeof body.id === "string" && ID_RE.test(body.id) ? body.id : randomUUID(),
-        text, ref, by: by || str(body.by, 40), deviceId: str(req.headers.get("x-device"), 40), at,
-      };
-      const key = `msg/${String(at).padStart(14, "0")}-${msg.id}`;
-      await s.setJSON(key, msg);
-      await later(context, (async () => {
-        const subs = (await listSubs()).filter((x: any) => x.messages && x.deviceId !== msg.deviceId);
-        await Promise.all(subs.map((sub: any) => sendPush(sub, {
-          title: `💬 ${msg.by || "Nuovo messaggio"}`,
-          body: [text, ref ? `☐ ${ref.text}` : ""].filter(Boolean).join("\n").slice(0, 300),
-          url: "/?v=chat",
-          tag: "chat",
-        })));
-      })());
-      return json({ ...msg, _key: key });
+      const { msg, notify } = await postMessage(await req.json(), actorOf(req));
+      await later(context, notify);
+      return json(msg);
     }
 
     if (route === "messages" && req.method === "DELETE") {
@@ -323,29 +207,7 @@ export default async (req: Request, context: Context) => {
     }
 
     if (route === "items" && req.method === "POST") {
-      const body = await req.json();
-      const list = typeof body.list === "string" && LIST_ID_RE.test(body.list) ? body.list : "";
-      const text = str(body.text, 200);
-      if (!list) return json({ error: "Lista non valida" }, 400);
-      if (!text) return json({ error: "Scrivi qualcosa" }, 400);
-      const done = !!body.done;
-      const item = {
-        id: typeof body.id === "string" && ID_RE.test(body.id) ? body.id : randomUUID(),
-        list,
-        text,
-        done,
-        by: str(body.by, 40),
-        createdAt: typeof body.createdAt === "number" ? body.createdAt : Date.now(),
-        doneAt: done ? (typeof body.doneAt === "number" && body.doneAt ? body.doneAt : Date.now()) : 0,
-        due: validDate(body.due) ? (body.due as string) : "",
-        dueTime: validDate(body.due) && TIME_RE.test(body.dueTime) ? (body.dueTime as string) : "",
-        care: ids(body.care),
-        updatedAt: Date.now(),
-      };
-      const key = `li/${list}/${item.id}`;
-      await s.setJSON(key, item);
-      if (item.due || body.hadDue) await s.delete("remcache");
-      return json({ ...item, _key: key });
+      return json(await saveItem(await req.json()));
     }
 
     if (route === "items" && req.method === "DELETE") {
@@ -365,6 +227,24 @@ export default async (req: Request, context: Context) => {
       return json({ deleted: done.length });
     }
 
+    // Indirizzo da incollare in Claude (connettore personalizzato)
+    if (route === "claude" && req.method === "GET") {
+      const t = Netlify.env.get("MCP_TOKEN") || "";
+      return json({ url: t ? `${url.origin}/mcp/${t}` : "" });
+    }
+
+    // ---------- spesa: abitudini dagli scontrini ----------
+    if (route === "spesa" && req.method === "GET") {
+      return json(await shoppingInsights(todayIn(await familyTz())));
+    }
+
+    if (route === "receipts" && req.method === "DELETE") {
+      const key = url.searchParams.get("key") || "";
+      if (!RECEIPT_KEY_RE.test(key)) return json({ error: "Scontrino non valido" }, 400);
+      await s.delete(key);
+      return json({ ok: true });
+    }
+
     if (route === "settings" && req.method === "PUT") {
       const body = await req.json();
       const people = (Array.isArray(body.people) ? body.people : [])
@@ -373,6 +253,7 @@ export default async (req: Request, context: Context) => {
           id: typeof p.id === "string" && /^[a-z0-9-]{1,40}$/.test(p.id) ? p.id : randomUUID().slice(0, 8),
           name: str(p.name, 30) || "Senza nome",
           color: typeof p.color === "string" && /^#[0-9a-f]{6}$/i.test(p.color) ? p.color : "#868e96",
+          avatar: cleanAvatar(p.avatar),
         }));
       const settings = { people: people.length ? people : DEFAULT_SETTINGS.people };
       await s.setJSON("settings", settings);
