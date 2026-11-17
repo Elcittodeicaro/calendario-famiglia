@@ -11,7 +11,7 @@ import { timingSafeEqual } from "node:crypto";
 import { store, readPrefix, addDays } from "../lib/shared.mts";
 import {
   DEFAULT_SETTINGS, agenda, saveEvent, findEventById, getLists, saveItem,
-  postMessage, recentMessages, saveReceipt, shoppingInsights, familyTz, todayIn, norm, type Actor,
+  postMessage, recentMessages, saveReceipt, shoppingInsights, familyTz, todayIn, norm, listRaces, type Actor,
 } from "../lib/data.mts";
 
 const CLAUDE: Actor = { name: "Claude", device: "claude" };
@@ -64,7 +64,9 @@ function describeEvent(ev: any, names: Map<string, string>) {
     time: ev.allDay ? "all day" : ev.start, end: ev.end || undefined,
     multi_day: ev.endDate ? `${ev.date} → ${ev.endDate}` : undefined,
     repeat: ev.repeat !== "none" ? `${ev.repeat}${ev.until ? " until " + ev.until : ""}` : undefined,
-    for: n(ev.who), handled_by: n(ev.care), note: ev.note || undefined, added_by: ev.by || undefined,
+    for: n(ev.who), handled_by: n(ev.care), place: ev.place || undefined, note: ev.note || undefined,
+    race: ev.race || undefined, registration: ev.race ? (ev.reg === "done" ? "done" : ev.reg === "todo" ? "todo" : "unknown") : undefined,
+    link: ev.link || undefined, added_by: ev.by || undefined,
   };
 }
 
@@ -147,6 +149,10 @@ function buildServer(context: Context) {
     repeat: z.enum(["none", "daily", "weekly", "monthly", "yearly"]).optional(),
     repeat_until: DATE.optional(),
     note: z.string().max(2000).optional(),
+    place: z.string().max(120).optional().describe("Where (town, venue)"),
+    is_race: z.boolean().optional().describe("True for sport races / rides the user takes part in: they also appear in the app's 'Gare' overview"),
+    registration: z.enum(["todo", "done"]).optional().describe("Race registration: 'todo' = still to register, 'done' = registered"),
+    link: z.string().url().optional().describe("Official web page"),
     alert: ALERT.optional(),
   };
   const toBody = async (a: any) => ({
@@ -154,6 +160,7 @@ function buildServer(context: Context) {
     allDay: !a.start_time, endDate: a.end_date || "",
     who: await resolvePeople(a.for_people), care: await resolvePeople(a.handled_by),
     repeat: a.repeat || "none", until: a.repeat_until || "", note: a.note || "", alert: a.alert,
+    place: a.place || "", race: !!a.is_race, reg: a.registration || "", link: a.link || "",
   });
 
   server.registerTool("add_event", {
@@ -190,11 +197,27 @@ function buildServer(context: Context) {
     if (a.repeat_until !== undefined) body.until = patch.until;
     if (a.note !== undefined) body.note = patch.note;
     if (a.alert !== undefined) body.alert = patch.alert;
+    if (a.place !== undefined) body.place = patch.place;
+    if (a.is_race !== undefined) body.race = patch.race;
+    if (a.registration !== undefined) body.reg = patch.reg;
+    if (a.link !== undefined) body.link = patch.link;
     try {
       const { ev, notify } = await saveEvent(body, CLAUDE);
       await later(context, notify);
       return ok({ saved: true, id: ev.id, date: ev.date, title: ev.title });
     } catch (e: any) { return fail(e.message); }
+  });
+
+  server.registerTool("list_races", {
+    title: "Gare",
+    description: "All events marked as races (is_race), past and upcoming, with place, registration status and link. Use for questions like 'which races do I have this year?'.",
+    inputSchema: { include_past: z.boolean().optional() },
+    annotations: { readOnlyHint: true },
+  }, async ({ include_past }) => {
+    const names = new Map((await people()).map((p) => [p.id, p.name]));
+    const today = todayIn(await familyTz());
+    const races = (await listRaces()).filter((e: any) => include_past || (e.endDate || e.date) >= today);
+    return ok(races.map((e: any) => ({ date: e.date, weekday: weekday(e.date), days_to_go: Math.round((Date.parse(e.date) - Date.parse(today)) / 864e5), ...describeEvent(e, names) })));
   });
 
   server.registerTool("get_lists", {

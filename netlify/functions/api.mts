@@ -3,7 +3,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { store, readPrefix, subKey, vapidPublicKey, sendPush } from "../lib/shared.mts";
 import {
   DEFAULT_SETTINGS, DEFAULT_LISTS, LIST_ID_RE, ITEM_KEY_RE, MONTH_RE, KEY_RE, RECEIPT_KEY_RE,
-  str, norm, readSpans, saveEvent, notifyChange, saveItem, postMessage, shoppingInsights, familyTz, todayIn, type Actor,
+  str, norm, readSpans, saveEvent, listRaces, notifyChange, saveItem, postMessage, shoppingInsights, familyTz, todayIn, type Actor,
 } from "../lib/data.mts";
 
 // Tutti i dati stanno in un unico store privato del sito.
@@ -103,7 +103,7 @@ export default async (req: Request, context: Context) => {
       const q = norm(str(url.searchParams.get("q"), 60));
       if (q.length < 2) return json({ results: [] });
       const all = [...(await readPrefix("ev/")), ...(await readPrefix("rec/")), ...(await readPrefix("span/"))];
-      const results = all.filter((e: any) => norm(`${e.title} ${e.note || ""}`).includes(q)).slice(0, 200);
+      const results = all.filter((e: any) => norm(`${e.title} ${e.note || ""} ${e.place || ""}`).includes(q)).slice(0, 200);
       return json({ results });
     }
 
@@ -225,6 +225,10 @@ export default async (req: Request, context: Context) => {
       const done = items.filter((i) => i.done);
       await Promise.all(done.map((i) => s.delete(i._key)));
       return json({ deleted: done.length });
+    }
+
+    if (route === "gare" && req.method === "GET") {
+      return json({ races: await listRaces() });
     }
 
     // Indirizzo da incollare in Claude (connettore personalizzato)

@@ -67,7 +67,7 @@ function vevent(ev: any, names: Map<string, string>): string[] {
     ev.note || "",
     ev.by ? `Aggiunto da ${ev.by}` : "",
   ].filter(Boolean).join("\n");
-  const summary = who.length ? `${ev.title} · ${who.join(", ")}` : ev.title;
+  const summary = (ev.race ? "🏁 " : "") + (who.length ? `${ev.title} · ${who.join(", ")}` : ev.title);
   const allDay = ev.allDay || !ev.start;
 
   const L: string[] = ["BEGIN:VEVENT", `UID:${ev.id}@calendario-famiglia`, `DTSTAMP:${utc(ev.updatedAt)}`, `SUMMARY:${text(summary)}`];
@@ -79,6 +79,8 @@ function vevent(ev: any, names: Map<string, string>): string[] {
     L.push(`DTSTART:${localDT(ev.date, ev.start)}`, `DTEND:${localDT(last, end)}`);
   }
   if (desc) L.push(`DESCRIPTION:${text(desc)}`);
+  if (ev.place) L.push(`LOCATION:${text(ev.place)}`);
+  if (ev.link) L.push(`URL:${ev.link}`);
 
   if (FREQ[ev.repeat]) {
     let rule = `RRULE:FREQ=${FREQ[ev.repeat]}`;

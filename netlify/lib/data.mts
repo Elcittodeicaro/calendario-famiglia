@@ -67,6 +67,11 @@ export function cleanEvent(body: any) {
     care: ids(body.care),
     alert: ALERTS.includes(body.alert) ? body.alert : allDay || !start ? "morning" : "60",
     note: str(body.note, 2000),
+    place: str(body.place, 120),
+    // Gare: segnate a parte, con stato dell'iscrizione e link alla pagina ufficiale
+    race: !!body.race,
+    reg: body.race && ["todo", "done"].includes(body.reg) ? body.reg : "",
+    link: typeof body.link === "string" && /^https?:\/\/\S+$/.test(body.link.trim()) ? body.link.trim().slice(0, 300) : "",
     repeat,
     until: repeat !== "none" && validDate(body.until) ? body.until : "",
     skip: repeat !== "none" && Array.isArray(body.skip) ? body.skip.filter(validDate).slice(0, 1000) : [],
@@ -134,6 +139,12 @@ export async function agenda(from: string, to: string) {
   for (const ev of rec) for (const d of expand(ev, from, to)) out.push({ date: d, ev });
   for (const ev of spans) for (let d = ev.date < from ? from : ev.date; d <= ev.endDate && d <= to; d = addDays(d, 1)) out.push({ date: d, ev });
   return out.sort((a, b) => (a.date + (a.ev.allDay ? "" : a.ev.start)).localeCompare(b.date + (b.ev.allDay ? "" : b.ev.start)));
+}
+
+// Tutte le gare (passate e future), in ordine di data
+export async function listRaces() {
+  const all = [...(await readPrefix("ev/")), ...(await readPrefix("rec/")), ...(await readPrefix("span/"))];
+  return (all as any[]).filter((e) => e.race).sort((a, b) => a.date.localeCompare(b.date));
 }
 
 export async function notifyChange(actor: Actor, action: "add" | "edit" | "del", ev: any) {

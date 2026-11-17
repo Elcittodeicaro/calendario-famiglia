@@ -284,6 +284,23 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
 .av-grid button{font-size:28px;height:48px;border-radius:12px;background:var(--card)}
 .me-pick{display:flex;flex-wrap:wrap;gap:8px;padding:12px 14px}
 /* spesa */
+.row-input{flex:1;min-width:0;border:0;background:transparent;text-align:right;outline:none;font-size:16px}
+.ev-place{font-size:13px;color:var(--muted);margin-top:3px}
+.reg{font-size:12px;font-weight:700;padding:2px 8px;border-radius:99px}
+.reg.todo{background:color-mix(in srgb,var(--accent) 14%,transparent);color:var(--accent)}
+.reg.done{background:color-mix(in srgb,var(--ok) 18%,transparent);color:color-mix(in srgb,var(--ok) 70%,var(--ink))}
+.race{display:flex;gap:14px;align-items:center;background:var(--card);border-radius:14px;padding:12px 14px;margin:8px 0;box-shadow:0 1px 2px rgba(0,0,0,.06);cursor:pointer}
+.race.past{opacity:.55}
+.race-date{width:52px;flex:none;text-align:center;border-radius:12px;background:var(--soft);padding:6px 0}
+.race-date b{display:block;font-size:22px;line-height:1.1}
+.race-date span{font-size:12px;font-weight:700;text-transform:uppercase;color:var(--accent)}
+.race-date small{display:block;font-size:11px;color:var(--muted)}
+.race-body{flex:1;min-width:0}
+.race-title{font-size:16px;font-weight:700;overflow-wrap:anywhere}
+.race-meta{font-size:13px;color:var(--muted);margin-top:2px}
+.race-tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;align-items:center}
+.cd{font-size:12px;font-weight:700;color:var(--ink)}
+.race-sum{display:flex;justify-content:space-between;font-size:14px;color:var(--muted);margin:2px 4px 6px}
 .sp-card{background:var(--card);border-radius:12px;padding:12px 14px;margin-bottom:12px;box-shadow:0 1px 2px rgba(0,0,0,.06)}
 .sp-title{font-size:13px;font-weight:600;color:var(--muted);margin-bottom:8px}
 .sp-chips{display:flex;flex-wrap:wrap;gap:6px}
@@ -419,6 +436,12 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
       <button type="submit" class="r" id="saveBtn">Salva</button>
     </div>
     <div class="group"><input class="title-input" name="what" placeholder="Cosa? (es. Pediatra, Piscina…)" maxlength="120" autocapitalize="sentences"></div>
+    <div class="group">
+      <div class="row"><span>📍 Dove</span><input name="place" class="row-input" placeholder="facoltativo" maxlength="120" autocapitalize="words"></div>
+      <div class="row"><span>🏁 È una gara</span><input type="checkbox" class="switch" name="race"></div>
+      <div class="row" id="regRow"><span>Iscrizione</span><select name="reg"><option value="">Da decidere</option><option value="todo">Da fare</option><option value="done">Fatta ✓</option></select></div>
+      <div class="row" id="linkRow"><span>Link</span><input name="link" type="url" class="row-input" placeholder="https://…" autocapitalize="none"></div>
+    </div>
 
     <div class="label">Per chi</div>
     <div class="group"><div class="who" id="whoPicker"></div></div>
@@ -820,11 +843,13 @@ function evHtml(e) {
   else if (multi && last) time = e.end ? `<small>fino alle</small><b>${esc(e.end)}</b>` : '<span class="allday">Tutto il giorno</span>';
   else time = `<b>${esc(e.start)}</b>${e.end ? `<small>${esc(e.end)}</small>` : ''}`;
   const chips = (e.who || []).map(person).filter(Boolean).map(personChip).join('');
-  const rep = e.repeat !== 'none' ? `<span class="rep">↻ ${REPEAT_LABEL[e.repeat] || ''}</span>`
-    : multi ? `<span class="rep">↔ ${esc(rangeLabel(e.date, e.endDate))}</span>` : '';
+  const regTag = e.race && e.reg === 'todo' ? '<span class="reg todo">Iscrizione da fare</span>' : e.race && e.reg === 'done' ? '<span class="reg done">Iscritto ✓</span>' : '';
+  const rep = regTag + (e.repeat !== 'none' ? `<span class="rep">↻ ${REPEAT_LABEL[e.repeat] || ''}</span>`
+    : multi ? `<span class="rep">↔ ${esc(rangeLabel(e.date, e.endDate))}</span>` : '');
   return `<div class="ev" role="button" tabindex="0" style="--c:${evColor(e)}" data-key="${esc(e._key)}" data-occ="${esc(e.occ)}">
     <div class="ev-time">${time}</div>
-    <div class="ev-body"><div class="ev-title">${esc(e.title)}</div>
+    <div class="ev-body"><div class="ev-title">${e.race ? '🏁 ' : ''}${esc(e.title)}</div>
+    ${e.place ? `<div class="ev-place">📍 ${esc(e.place)}</div>` : ''}
     ${chips || rep ? `<div class="ev-meta">${chips}${rep}</div>` : ''}
     ${careHtml(e)}
     ${e.note ? `<div class="ev-note">${esc(e.note)}</div>` : ''}</div></div>`;
@@ -842,7 +867,7 @@ function renderFilters() {
     people().map(p => `<button class="fchip${st.filter === p.id ? ' on' : ''}" style="--c:${p.color}" data-f="${esc(p.id)}">${p.avatar ? avHtml(p, 'xs') : '<i></i>'}${esc(p.name)}</button>`).join('');
 }
 function renderMonth() {
-  $('#monthTitle').innerHTML = cap(MONTHS[st.m]) + (st.y !== new Date().getFullYear() ? ` <span>${st.y}</span>` : '');
+  $('#monthTitle').innerHTML = st.y !== new Date().getFullYear() ? `${cap(MONTHS[st.m].slice(0, 3))} <span>${st.y}</span>` : cap(MONTHS[st.m]);
   const offset = (new Date(st.y, st.m, 1).getDay() + 6) % 7;
   const gridStart = ds(new Date(st.y, st.m, 1 - offset));
   const days = new Date(st.y, st.m + 1, 0).getDate();
@@ -1017,6 +1042,7 @@ function fillAlerts(value) {
   F.alert.value = list.some(([v]) => v === value) ? value : (F.allDay.checked ? 'morning' : '60');
 }
 function syncFormRows() {
+  $('#regRow').hidden = $('#linkRow').hidden = !F.race.checked;
   const repeats = F.repeat.value !== 'none';
   if (repeats) F.multi.checked = false;
   $('#multiRow').hidden = repeats;
@@ -1043,9 +1069,9 @@ F.start.onchange = () => {
     F.end.value = h < 23 ? `${pad(h + 1)}:${pad(m)}` : '23:59';
   }
 };
-function openEditor(ev, occ, date) {
+function openEditor(ev, occ, date, preset = {}) {
   editing = { ev, occ: occ || (ev && ev.date) };
-  $('#evSheetTitle').textContent = ev ? 'Modifica' : 'Nuovo impegno';
+  $('#evSheetTitle').textContent = ev ? 'Modifica' : preset.race ? 'Nuova gara' : 'Nuovo impegno';
   F.what.value = ev ? ev.title : '';
   F.date.value = ev ? ev.date : (date || (st.view === 'agenda' ? todayStr() : st.sel));
   F.allDay.checked = ev ? !!ev.allDay : false;
@@ -1056,7 +1082,11 @@ function openEditor(ev, occ, date) {
   F.repeat.value = ev ? ev.repeat : 'none';
   F.until.value = ev ? (ev.until || '') : '';
   F.note.value = ev ? (ev.note || '') : '';
-  whoSel = new Set(ev ? (ev.who || []) : (st.filter ? [st.filter] : []));
+  F.place.value = ev ? (ev.place || '') : '';
+  F.race.checked = ev ? !!ev.race : !!preset.race;
+  F.reg.value = ev ? (ev.reg || '') : '';
+  F.link.value = ev ? (ev.link || '') : '';
+  whoSel = new Set(ev ? (ev.who || []) : preset.race && ls.get('meId', '') ? [ls.get('meId', '')] : (st.filter ? [st.filter] : []));
   careSel = new Set(ev ? (ev.care || []) : []);
   fillAlerts(ev && ev.alert ? ev.alert : '');
   renderWho(); syncFormRows();
@@ -1073,6 +1103,7 @@ function openEditor(ev, occ, date) {
   F.scrollTop = 0;
   if (!ev) setTimeout(() => F.what.focus(), 280);
 }
+F.race.onchange = () => syncFormRows();
 async function saveEvent(body) {
   const old = editing && editing.ev;
   const saved = await api('events', { method: 'POST', body: JSON.stringify(body) });
@@ -1086,6 +1117,7 @@ F.addEventListener('submit', async e => {
     ...(old ? { id: old.id, _key: old._key, createdAt: old.createdAt, skip: old.skip || [], by: old.by } : { by: st.me }),
     title: F.what.value.trim(), date: F.date.value, allDay: F.allDay.checked,
     start: F.start.value, end: F.end.value, who: [...whoSel], care: [...careSel], alert: F.alert.value,
+    place: F.place.value.trim(), race: F.race.checked, reg: F.race.checked ? F.reg.value : '', link: F.race.checked ? F.link.value.trim() : '',
     repeat: F.repeat.value, until: F.until.value, note: F.note.value,
     endDate: F.repeat.value === 'none' && F.multi.checked ? F.endDate.value : '',
   };
@@ -1122,7 +1154,7 @@ function choose(text, options) {
   openSheet($('#choice'));
 }
 async function doDelete(fn) {
-  try { await fn(); closeSheet($('#evSheet')); toast('Eliminato'); }
+  try { await fn(); closeSheet($('#evSheet')); toast('Eliminato'); if (st.view === 'lists') loadGare(); }
   catch (err) { if (err.auth) return logout('Il codice non è più valido.'); toast(netMsg(err)); }
 }
 $('#deleteBtn').onclick = () => {
@@ -1140,7 +1172,9 @@ $('#deleteBtn').onclick = () => {
 
 // ---------- liste condivise ----------
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const GARE = '__gare';
 function curList() {
+  if (st.listId === GARE) return GARE;
   if (!st.lists.some(l => l.id === st.listId)) st.listId = st.lists[0] ? st.lists[0].id : '';
   return st.listId;
 }
@@ -1148,8 +1182,32 @@ const isSpesa = l => !!l && (l.id === 'spesa' || /spesa/i.test(l.name));
 async function loadSpesa() {
   try { st.spesa = await api('spesa'); if (!anySheetOpen() && st.view === 'lists') renderLists(); } catch {}
 }
+async function loadGare() {
+  try { st.gare = (await api('gare')).races || []; if (!anySheetOpen() && st.view === 'lists' && curList() === GARE) renderLists(); } catch {}
+}
+function garesHtml() {
+  if (!st.gare) { loadGare(); return '<div class="empty">Carico le gare…</div>'; }
+  const today = todayStr(), thisYear = new Date().getFullYear();
+  const next = st.gare.filter(r => (r.endDate || r.date) >= today), past = st.gare.filter(r => (r.endDate || r.date) < today).reverse();
+  const row = r => {
+    const d = pd(r.date), days = Math.round((pd(r.date) - pd(today)) / 864e5);
+    const cd = r.date <= today && (r.endDate || r.date) >= today ? (r.endDate ? 'in corso!' : 'oggi! 💪') : days === 1 ? 'domani' : days > 1 ? `tra ${days} giorni` : '';
+    const reg = r.reg === 'todo' ? '<span class="reg todo">Iscrizione da fare</span>' : r.reg === 'done' ? '<span class="reg done">Iscritto ✓</span>' : '';
+    return `<div class="race${days < 0 && !cd ? ' past' : ''}" data-race="${esc(r._key)}">
+      <div class="race-date"><b>${d.getDate()}</b><span>${MONTHS[d.getMonth()].slice(0, 3)}</span>${d.getFullYear() !== thisYear ? `<small>${d.getFullYear()}</small>` : ''}</div>
+      <div class="race-body"><div class="race-title">${esc(r.title)}</div>
+        <div class="race-meta">${[r.place ? '📍 ' + esc(r.place) : '', r.endDate ? esc(rangeLabel(r.date, r.endDate)) : cap(WD[d.getDay()]) + (r.allDay ? '' : ' · ' + esc(r.start))].filter(Boolean).join(' · ')}</div>
+        ${reg || cd ? `<div class="race-tags">${reg}${cd ? `<span class="cd">${cd}</span>` : ''}</div>` : ''}</div></div>`;
+  };
+  const todoReg = next.filter(r => r.reg === 'todo').length;
+  return `<button class="btn-wide primary" style="width:100%;margin:0 0 10px" data-newrace>+ Aggiungi una gara</button>
+    ${next.length ? `<div class="race-sum"><span>${next.length} ${next.length === 1 ? 'gara in arrivo' : 'gare in arrivo'}</span>${todoReg ? `<span style="color:var(--accent);font-weight:600">${todoReg} da iscriversi</span>` : ''}</div>${next.map(row).join('')}`
+      : '<div class="empty">Nessuna gara in programma.<br>Aggiungila qui, oppure accendi "🏁 È una gara" in un impegno.</div>'}
+    ${past.length ? `<div class="ls-sub"><span>Gare fatte (${past.length})</span></div>${past.map(row).join('')}` : ''}`;
+}
 async function loadLists() {
   inflight++; document.body.classList.add('syncing');
+  if (st.view === 'lists' && curList() === GARE) loadGare();
   if (st.view === 'lists' && isSpesa(st.lists.find(l => l.id === curList()))) loadSpesa();
   try {
     const d = await api('lists');
@@ -1212,11 +1270,12 @@ function itemSub(i) {
 function renderLists() {
   $('#monthTitle').innerHTML = 'Liste';
   const id = curList(), list = st.lists.find(l => l.id === id);
-  $('#listTabs').innerHTML = st.lists.map(l => {
+  $('#listTabs').innerHTML = `<button class="fchip${id === GARE ? ' on' : ''}" data-list="${GARE}">🏁 Gare</button>` + st.lists.map(l => {
     const n = st.items.filter(i => i.list === l.id && !i.done).length;
     return `<button class="fchip${l.id === id ? ' on' : ''}" data-list="${esc(l.id)}">${esc(l.name)}${n ? ` <small>${n}</small>` : ''}</button>`;
   }).join('') + `<button class="fchip" data-newlist>+ Nuova lista</button>`;
   $('#addItemForm').hidden = !list;
+  if (id === GARE) { $('#listItems').innerHTML = garesHtml(); return; }
   if (list) $('#addItemForm').entry.placeholder = `Aggiungi a ${list.name}…`;
   if (!list) { $('#listItems').innerHTML = '<div class="empty">Nessuna lista. Tocca "+ Nuova lista".</div>'; return; }
   const mine = st.items.filter(i => i.list === id);
@@ -1281,7 +1340,10 @@ $('#addItemForm').addEventListener('submit', e => {
 $('#listsView').addEventListener('click', e => {
   const t = e.target;
   const tab = t.closest('[data-list]');
-  if (tab) { st.listId = tab.dataset.list; ls.set('lista', st.listId); if (isSpesa(st.lists.find(l => l.id === st.listId))) loadSpesa(); return renderLists(); }
+  if (tab) { st.listId = tab.dataset.list; ls.set('lista', st.listId); if (st.listId === GARE) loadGare(); if (isSpesa(st.lists.find(l => l.id === st.listId))) loadSpesa(); return renderLists(); }
+  if (t.closest('[data-newrace]')) return openEditor(null, null, null, { race: true });
+  const rc = t.closest('[data-race]');
+  if (rc) { const r = (st.gare || []).find(x => x._key === rc.dataset.race); if (r) openEditor(r, r.date); return; }
   const sg = t.closest('[data-sugg]');
   if (sg) {
     const list = curList(), id = newId();
@@ -1317,7 +1379,8 @@ function openItem(item, preset = {}) {
   $('#itemTitle').textContent = item ? 'Modifica' : 'Nuova cosa da fare';
   IF.txt.value = item ? item.text : (preset.text || '');
   IF.list.innerHTML = st.lists.map(l => `<option value="${esc(l.id)}">${esc(l.name)}</option>`).join('');
-  IF.list.value = item ? item.list : (preset.list || curList());
+  const okList = l => st.lists.some(x => x.id === l);
+  IF.list.value = item ? item.list : okList(preset.list) ? preset.list : okList(curList()) ? curList() : (st.lists[0] || {}).id || '';
   IF.due.value = item ? (item.due || '') : (preset.due || '');
   IF.dueTime.value = item ? (item.dueTime || '') : '';
   itemCare = new Set(item ? (item.care || []) : (st.filter ? [st.filter] : []));

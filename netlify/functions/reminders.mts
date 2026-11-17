@@ -93,7 +93,7 @@ async function buildDigest(today: string) {
   const lines: string[] = [];
   for (const e of events) {
     const timed = !e.allDay && e.start && (!e.endDate || e.date === today);
-    lines.push(`• ${timed ? e.start + " " : ""}${e.title}${careOf(e)}`);
+    lines.push(`${e.race ? "🏁" : "•"} ${timed ? e.start + " " : ""}${e.title}${e.place ? " – " + e.place : ""}${careOf(e)}`);
   }
   for (const t of tasks) {
     const late = t.due < today ? " (in ritardo)" : t.dueTime ? ` (entro le ${t.dueTime})` : "";
