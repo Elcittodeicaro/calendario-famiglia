@@ -1,5 +1,6 @@
 import type { Config } from "@netlify/functions";
 import { store, readPrefix, listSubs, sendPush, expand, fireAt, localDate, addDays, zoned } from "../lib/shared.mts";
+import { makeBackup } from "../lib/data.mts";
 
 // Gira ogni 5 minuti e manda i promemoria degli impegni ai telefoni che li hanno attivati.
 // Per consumare poco, ricalcola i promemoria in arrivo al massimo una volta l'ora
@@ -109,6 +110,11 @@ async function buildDigest(today: string) {
 
 export default async () => {
   const s = store();
+  // Backup automatico: una volta al giorno (data UTC), al primo giro utile
+  const day = new Date().toISOString().slice(0, 10);
+  if (!(await s.getMetadata(`backup/${day}`))) {
+    try { console.info("backup", day, await makeBackup(day), "elementi"); } catch (e) { console.log("backup non riuscito", e); }
+  }
   const all = await listSubs();
   const remSubs = all.filter((x: any) => x.reminders);
   const dailySubs = all.filter((x: any) => x.daily);

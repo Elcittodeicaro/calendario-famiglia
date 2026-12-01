@@ -339,3 +339,125 @@ export async function shoppingInsights(today: string) {
       .map((r) => ({ _key: r._key, store: r.store, date: r.date, total: r.total, items: (r.items || []).length })),
   };
 }
+
+// ---------- cestino, ripristino e backup ----------
+// Ogni eliminazione finisce in trash/<istante>-<id> e resta recuperabile per 30 giorni.
+const TRASH_DAYS = 30;
+export async function toTrash(entry: { type: "list" | "items" | "event" | "receipt" | "message"; label: string; by: string; data: any }) {
+  const at = Date.now();
+  const key = `trash/${String(at).padStart(14, "0")}-${randomUUID().slice(0, 8)}`;
+  await store().setJSON(key, { ...entry, at });
+  return key;
+}
+
+export async function listTrash() {
+  const s = store();
+  const { blobs } = await s.list({ prefix: "trash/" });
+  const now = Date.now();
+  const keep: string[] = [];
+  for (const b of blobs) {
+    if (now - Number(b.key.slice(6, 20)) > TRASH_DAYS * 864e5) await s.delete(b.key);
+    else keep.push(b.key);
+  }
+  const out = await Promise.all(keep.sort().reverse().slice(0, 100).map(async (k) => {
+    const v = (await s.get(k, { type: "json" })) as any;
+    if (!v) return null;
+    const count = v.type === "list" || v.type === "items" ? (v.data.items || []).length : 1;
+    return { key: k, type: v.type, label: v.label, by: v.by, at: v.at, count };
+  }));
+  return out.filter(Boolean);
+}
+
+// Rimette liste e voci senza sovrascrivere niente; una lista con lo stesso nome di una esistente viene unita a quella.
+export async function restoreLists(lists: { id: string; name: string }[], items: any[]) {
+  const s = store();
+  const current = await getLists();
+  const map = new Map<string, string>();
+  let addedLists = 0;
+  for (const l of lists || []) {
+    if (!l || typeof l.id !== "string" || !LIST_ID_RE.test(l.id)) continue;
+    const same = current.find((c) => c.id === l.id) || current.find((c) => norm(c.name) === norm(String(l.name || "")));
+    if (same) map.set(l.id, same.id);
+    else { current.push({ id: l.id, name: str(l.name, 40) || "Lista" }); map.set(l.id, l.id); addedLists++; }
+  }
+  if (addedLists) await s.setJSON("lists", current);
+  const known = new Set(current.map((c) => c.id));
+  // testi già presenti per lista: non si creano doppioni (es. "Latte" già riaggiunto a mano)
+  const existing = new Map<string, Set<string>>();
+  const textsOf = async (list: string) => {
+    if (!existing.has(list)) existing.set(list, new Set((await readPrefix(`li/${list}/`)).map((i: any) => norm(String(i.text || "")).trim())));
+    return existing.get(list)!;
+  };
+  let addedItems = 0;
+  for (const it of items || []) {
+    const list = map.get(it?.list) || (known.has(it?.list) ? it.list : "");
+    if (!list) continue;
+    try {
+      const item = cleanItem({ ...it, list });
+      const key = `li/${list}/${item.id}`;
+      const texts = await textsOf(list);
+      if (texts.has(norm(item.text).trim()) || (await s.get(key))) continue;
+      texts.add(norm(item.text).trim());
+      await s.setJSON(key, { ...item, createdAt: it.createdAt || item.createdAt });
+      addedItems++;
+    } catch {}
+  }
+  await s.delete("remcache");
+  return { lists: addedLists, items: addedItems };
+}
+
+export async function restoreTrash(key: string) {
+  const s = store();
+  const e = (await s.get(key, { type: "json" })) as any;
+  if (!e) throw new Error("Non è più nel cestino");
+  let result: any = { restored: 1 };
+  if (e.type === "list" || e.type === "items") {
+    result = await restoreLists(e.data.lists || [], e.data.items || []);
+  } else if (e.data && typeof e.data.key === "string") {
+    if (!(await s.get(e.data.key))) await s.setJSON(e.data.key, e.data.value);
+    if (e.type === "event") await s.delete("remcache");
+  }
+  await s.delete(key);
+  return result;
+}
+
+// Backup giornaliero di tutti i dati (tranne iscrizioni alle notifiche e dati tecnici), tenuto 30 giorni.
+const NOT_BACKED_UP = ["push/", "remcache", "remsent", "backup/", "trash/"];
+export async function makeBackup(date: string) {
+  const s = store();
+  const { blobs } = await s.list();
+  const keys = blobs.map((b) => b.key).filter((k) => !NOT_BACKED_UP.some((p) => k.startsWith(p)));
+  const data: Record<string, unknown> = {};
+  for (let i = 0; i < keys.length; i += 40) {
+    await Promise.all(keys.slice(i, i + 40).map(async (k) => { data[k] = await s.get(k, { type: "json" }); }));
+  }
+  await s.setJSON(`backup/${date}`, { at: Date.now(), count: keys.length, data });
+  const oldest = addDays(date, -TRASH_DAYS);
+  for (const b of blobs) if (b.key.startsWith("backup/") && b.key.slice(7) < oldest) await s.delete(b.key);
+  return keys.length;
+}
+
+export async function listBackups() {
+  const { blobs } = await store().list({ prefix: "backup/" });
+  return blobs.map((b) => b.key.slice(7)).sort().reverse();
+}
+
+// Rimette tutto ciò che c'era in quel giorno e oggi manca (non tocca ciò che esiste)
+export async function restoreFromBackup(date: string) {
+  const s = store();
+  const b = (await s.get(`backup/${date}`, { type: "json" })) as any;
+  if (!b) throw new Error("Backup non trovato");
+  let restored = 0;
+  const lists = (b.data.lists || []) as { id: string; name: string }[];
+  const items = Object.entries(b.data).filter(([k]) => k.startsWith("li/")).map(([, v]) => v);
+  const r = await restoreLists(lists, items);
+  restored += r.items + r.lists;
+  for (const [k, v] of Object.entries(b.data)) {
+    if (!/^(ev\/|rec\/|span\/|buy\/|msg\/)/.test(k) || v == null) continue;
+    if (await s.get(k)) continue;
+    await s.setJSON(k, v);
+    restored++;
+  }
+  await s.delete("remcache");
+  return { restored };
+}

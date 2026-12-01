@@ -215,7 +215,27 @@ body:not([data-view=chat]) .composer{display:none}
 .overlay{position:fixed;inset:0;background:rgba(0,0,0,.38);display:flex;align-items:flex-end;z-index:20;opacity:0;pointer-events:none;transition:opacity .2s}
 .overlay.open{opacity:1;pointer-events:auto}
 /* fogli che si aprono sopra altri fogli */
-#avSheet,#prompt,#itemSheet,#pickSheet{z-index:24}
+#avSheet,#prompt,#itemSheet,#pickSheet,#trashSheet{z-index:24}
+/* finestra di conferma al centro: il pulsante non sta sotto il dito che ha appena toccato */
+.overlay.alert{align-items:center;justify-content:center;z-index:40}
+.alert-card{width:min(310px,86vw);background:var(--card);border-radius:16px;text-align:center;transform:scale(.94);transition:transform .15s;overflow:hidden}
+.overlay.open .alert-card{transform:none}
+.alert-card h4{margin:20px 18px 6px;font-size:17px}
+.alert-card p{margin:0 18px 18px;font-size:14px;color:var(--muted);line-height:1.45}
+.alert-btns{display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.alert-btns button{padding:14px;font-size:16px;font-weight:600}
+.alert-btns button:first-child{border-right:1px solid var(--line);font-weight:500}
+.alert-btns button.danger{color:#e03131}
+.alert-btns button:disabled{opacity:.4}
+.toast.act{pointer-events:auto}
+.toast .undo{color:inherit;font-weight:800;text-decoration:underline;margin-left:10px}
+.tr-row{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--line)}
+.tr-row:last-child{border-bottom:0}
+.tr-ico{font-size:20px;width:26px;text-align:center;flex:none}
+.tr-body{flex:1;min-width:0}
+.tr-title{font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.tr-meta{font-size:12px;color:var(--muted)}
+.tr-btn{font-size:14px;font-weight:700;padding:6px 10px;border-radius:99px;background:var(--soft);flex:none}
 #choice{z-index:30}
 .sheet{width:100%;max-width:560px;margin:0 auto;background:var(--bg);border-radius:18px 18px 0 0;max-height:94vh;max-height:94dvh;overflow:auto;
   -webkit-overflow-scrolling:touch;transform:translateY(40px);transition:transform .25s ease;padding-bottom:calc(env(safe-area-inset-bottom) + 18px)}
@@ -529,6 +549,23 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
   </div>
 </div>
 
+<!-- CESTINO -->
+<div class="overlay" id="trashSheet">
+  <div class="sheet">
+    <div class="sheet-head"><button type="button" class="l" data-close>Chiudi</button><h3>Cestino</h3><span></span></div>
+    <div id="trashBody"></div>
+  </div>
+</div>
+
+<!-- CONFERMA (al centro dello schermo) -->
+<div class="overlay alert" id="confirmBox">
+  <div class="alert-card" role="alertdialog" aria-modal="true">
+    <h4 id="cfTitle"></h4>
+    <p id="cfText"></p>
+    <div class="alert-btns"><button type="button" id="cfNo">Annulla</button><button type="button" id="cfYes">Elimina</button></div>
+  </div>
+</div>
+
 <!-- SCELTA / CONFERMA -->
 <div class="overlay choice" id="choice">
   <div class="sheet">
@@ -590,6 +627,10 @@ textarea{width:100%;border:0;background:transparent;padding:12px 14px;min-height
     <a class="btn-wide" id="icsBtn" href="#">Aggiungi al Calendario dell'iPhone</a>
     <div class="hint">Gli impegni compaiono anche nel Calendario di Apple e si aggiornano da soli (a volte ci vuole qualche minuto). Quando l'iPhone lo chiede, <b>spegni "Rimuovi avvisi"</b> per ricevere i promemoria. Si modificano solo da qui.</div>
     <button type="button" class="btn-wide" id="icsCopy">Copia link del calendario</button>
+
+    <div class="label">Sicurezza dei dati</div>
+    <button type="button" class="btn-wide" id="trashBtn">🗑 Cestino e backup</button>
+    <div class="hint">Quello che eliminate resta nel Cestino per 30 giorni. In più ogni notte si fa un backup automatico.</div>
 
     <div class="label">Invita tua moglie</div>
     <div class="group">
@@ -666,6 +707,9 @@ const st = {
   loaded: new Set(),
 };
 const cached = ls.get('dati', null);
+// Salvagente (una volta per telefono): le liste com'erano qui PRIMA della prima sincronizzazione di questa versione.
+// Serve a ritrovare liste eliminate dal server se questo telefono ne ha ancora una copia.
+if (cached && Array.isArray(cached.lists) && !ls.get('salvagente', null)) ls.set('salvagente', { at: Date.now(), lists: cached.lists, items: cached.items || [] });
 if (cached && st.code) {
   st.months = cached.months || {}; st.rec = cached.rec || []; st.settings = cached.settings || DEFAULT_SETTINGS;
   st.lists = cached.lists || DEFAULT_LISTS; st.items = cached.items || []; st.spans = cached.spans || {};
@@ -713,6 +757,7 @@ async function load(force = false) {
     if (force) st.spans = {};
     for (const e of data.spans || []) st.spans[e._key] = e;
     if (st.listBusy === 0) { if (data.lists) st.lists = data.lists; if (data.items) st.items = data.items; }
+    if (data.lists) setTimeout(checkRescue, 300);
     st.settings = data.settings && data.settings.people ? data.settings : DEFAULT_SETTINGS;
     persist();
     if (!anySheetOpen()) render();
@@ -1015,9 +1060,93 @@ $$('.overlay').forEach(o => {
   o.addEventListener('click', e => { if (e.target === o || e.target.closest('[data-close]')) closeSheet(o); });
 });
 
+// Conferma al centro dello schermo; il tasto rosso si attiva dopo un attimo (niente doppio tocco per sbaglio)
+function confirmDialog({ title, text = '', ok = 'Elimina', cancel = 'Annulla', danger = true }) {
+  return new Promise(resolve => {
+    $('#cfTitle').textContent = title;
+    $('#cfText').textContent = text; $('#cfText').hidden = !text;
+    const yes = $('#cfYes'), no = $('#cfNo');
+    yes.textContent = ok; no.textContent = cancel; yes.classList.toggle('danger', danger);
+    yes.disabled = true; setTimeout(() => { yes.disabled = false; }, 500);
+    const done = v => { yes.onclick = no.onclick = null; closeSheet($('#confirmBox')); resolve(v); };
+    yes.onclick = () => done(true); no.onclick = () => done(false);
+    $('#confirmBox').onclick = e => { if (e.target.id === 'confirmBox') done(false); };
+    openSheet($('#confirmBox'));
+  });
+}
+// Messaggio con "Annulla": rimette subito quello che è stato appena eliminato
+function toastUndo(msg, trashKey) {
+  if (!trashKey) return toast(msg);
+  const t = $('#toast');
+  t.innerHTML = `${esc(msg)}<button type="button" class="undo">Annulla</button>`;
+  t.classList.add('show', 'act');
+  t.querySelector('.undo').onclick = async () => {
+    t.classList.remove('show', 'act');
+    try { await api('trash/restore?key=' + encodeURIComponent(trashKey), { method: 'POST', body: '{}' }); toast('Ripristinato ✓'); st.gare = null; st.msgSince = 0; load(true); }
+    catch (err) { toast(netMsg(err)); }
+  };
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show', 'act'), 7000);
+}
+let rescueAsked = false;
+function checkRescue() {
+  const r = ls.get('salvagente', null);
+  if (rescueAsked || !r || r.done || !st.code) return;
+  rescueAsked = true;
+  const onServer = new Set(st.lists.map(l => l.id));
+  const lists = (r.lists || []).filter(l => l && !onServer.has(l.id));
+  const items = (r.items || []).filter(i => lists.some(l => l.id === i.list));
+  const finish = () => { r.done = true; ls.set('salvagente', r); };
+  if (!lists.length) return finish();
+  const desc = lists.map(l => { const n = items.filter(i => i.list === l.id).length; return `«${l.name}» (${n} ${n === 1 ? 'voce' : 'voci'})`; }).join(' e ');
+  confirmDialog({
+    title: 'Liste ritrovate su questo telefono',
+    text: `Questo telefono ha ancora una copia di ${desc}, che sul server non c'è più. Vuoi ripristinarle? Se esiste già una lista con lo stesso nome, le voci verranno unite.`,
+    ok: 'Ripristina', cancel: 'No', danger: false,
+  }).then(async yes => {
+    if (!yes) return finish();
+    try {
+      const res = await api('restore/lists', { method: 'POST', body: JSON.stringify({ lists, items }) });
+      finish(); toast(`Ripristinate ${res.items} voci ✓`); load(true);
+    } catch (err) { rescueAsked = false; toast(netMsg(err)); }
+  });
+}
+const TRASH_ICO = { list: '📋', items: '☐', event: '📅', receipt: '🧾', message: '💬' };
+async function openTrash() {
+  $('#trashBody').innerHTML = '<div class="empty">Carico…</div>';
+  openSheet($('#trashSheet'));
+  try {
+    const { entries, backups } = await api('trash');
+    const when = ms => { const d = new Date(ms); return `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} alle ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+    $('#trashBody').innerHTML = `
+      <div class="label">Eliminati negli ultimi 30 giorni</div>
+      <div class="group">${entries.length ? entries.map(e => `<div class="tr-row"><span class="tr-ico">${TRASH_ICO[e.type] || '•'}</span>
+        <div class="tr-body"><div class="tr-title">${e.type === 'list' ? 'Lista ' : ''}${esc(e.label)}</div>
+        <div class="tr-meta">${e.type === 'list' || (e.type === 'items' && e.count > 1) ? `${e.count} voci · ` : ''}eliminato${e.by ? ' da ' + esc(e.by) : ''} il ${when(e.at)}</div></div>
+        <button type="button" class="tr-btn" data-restore="${esc(e.key)}">Ripristina</button></div>`).join('') : '<div class="tr-row sp-hint">Il cestino è vuoto.</div>'}</div>
+      <div class="label">Backup automatici</div>
+      <div class="group">${backups.length ? backups.slice(0, 10).map(d => `<div class="tr-row"><span class="tr-ico">💾</span>
+        <div class="tr-body"><div class="tr-title">${esc(dueShort(d))}</div><div class="tr-meta">Copia di tutto, fatta nella notte</div></div>
+        <button type="button" class="tr-btn" data-backup="${esc(d)}">Recupera</button></div>`).join('') : '<div class="tr-row sp-hint">Il primo backup si fa stanotte.</div>'}</div>
+      <div class="hint">«Recupera» rimette quello che c'era quel giorno e oggi manca. Non modifica niente di quello che esiste.</div>`;
+  } catch (err) { $('#trashBody').innerHTML = `<div class="empty">${esc(netMsg(err))}</div>`; }
+}
+$('#trashBtn').onclick = openTrash;
+$('#trashBody').addEventListener('click', async e => {
+  const r = e.target.closest('[data-restore]'), b = e.target.closest('[data-backup]');
+  try {
+    if (r) { r.disabled = true; await api('trash/restore?key=' + encodeURIComponent(r.dataset.restore), { method: 'POST', body: '{}' }); toast('Ripristinato ✓'); st.gare = null; load(true); openTrash(); }
+    if (b) {
+      const yes = await confirmDialog({ title: `Recuperare dal backup di ${dueShort(b.dataset.backup)}?`, text: 'Torna tutto quello che c\'era quel giorno e oggi manca, anche le cose eliminate apposta. Niente di quello che esiste verrà modificato.', ok: 'Recupera', danger: false });
+      if (!yes) return;
+      const res = await api('backups/restore?date=' + encodeURIComponent(b.dataset.backup), { method: 'POST', body: '{}' });
+      toast(res.restored ? `Recuperati ${res.restored} elementi ✓` : 'Non mancava niente ✓'); st.gare = null; load(true);
+    }
+  } catch (err) { toast(netMsg(err)); if (r) r.disabled = false; }
+});
+
 let toastT;
 function toast(msg) {
-  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  const t = $('#toast'); t.textContent = msg; t.classList.remove('act'); t.classList.add('show');
   clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400);
 }
 
@@ -1153,20 +1282,20 @@ function choose(text, options) {
   });
   openSheet($('#choice'));
 }
-async function doDelete(fn) {
-  try { await fn(); closeSheet($('#evSheet')); toast('Eliminato'); if (st.view === 'lists') loadGare(); }
+async function doDelete(fn, msg = 'Eliminato') {
+  try { const trash = await fn(); closeSheet($('#evSheet')); toastUndo(msg, trash); if (st.view === 'lists') loadGare(); }
   catch (err) { if (err.auth) return logout('Il codice non è più valido.'); toast(netMsg(err)); }
 }
 $('#deleteBtn').onclick = () => {
   const { ev, occ } = editing;
-  const delAll = () => doDelete(async () => { await api('events?key=' + encodeURIComponent(ev._key), { method: 'DELETE' }); removeLocal(ev._key); persist(); });
+  const delAll = () => doDelete(async () => { const r = await api('events?key=' + encodeURIComponent(ev._key), { method: 'DELETE' }); removeLocal(ev._key); persist(); return r.trash; }, 'Impegno eliminato');
   if (ev.repeat !== 'none') {
     choose(`"${ev.title}" si ripete ${REPEAT_LABEL[ev.repeat]}. Cosa vuoi eliminare?`, [
-      { label: 'Solo ' + dayLabel(occ).replace(/^(Oggi|Domani) · /, ''), act: () => doDelete(() => saveEvent({ ...ev, skip: [...(ev.skip || []), occ] })) },
+      { label: 'Solo ' + dayLabel(occ).replace(/^(Oggi|Domani) · /, ''), act: () => doDelete(async () => { await saveEvent({ ...ev, skip: [...(ev.skip || []), occ] }); }, 'Giorno tolto dalla serie') },
       { label: 'Tutta la serie', danger: true, act: delAll },
     ]);
   } else {
-    choose(`Eliminare "${ev.title}"?`, [{ label: 'Elimina', danger: true, act: delAll }]);
+    confirmDialog({ title: `Eliminare «${ev.title}»?`, text: 'Resterà nel Cestino per 30 giorni.', ok: 'Elimina' }).then(yes => yes && delAll());
   }
 };
 
@@ -1212,6 +1341,7 @@ async function loadLists() {
   try {
     const d = await api('lists');
     if (st.listBusy === 0) { st.lists = d.lists || DEFAULT_LISTS; st.items = d.items || []; persist(); }
+    setTimeout(checkRescue, 300);
     if (!anySheetOpen() && st.view === 'lists') renderLists();
     else if (!anySheetOpen() && st.view === 'chat') renderChat(false);
   } catch (err) {
@@ -1252,10 +1382,11 @@ function openSpesaStats() {
 }
 $('#spBody').addEventListener('click', e => {
   const b = e.target.closest('[data-delreceipt]'); if (!b) return;
-  choose('Eliminare questo scontrino?', [{ label: 'Elimina scontrino', danger: true, act: async () => {
-    try { await api('receipts?key=' + encodeURIComponent(b.dataset.delreceipt), { method: 'DELETE' }); st.spesa = await api('spesa'); openSpesaStats(); }
+  confirmDialog({ title: 'Eliminare questo scontrino?', text: 'Resterà nel Cestino per 30 giorni.', ok: 'Elimina' }).then(async yes => {
+    if (!yes) return;
+    try { const r = await api('receipts?key=' + encodeURIComponent(b.dataset.delreceipt), { method: 'DELETE' }); st.spesa = await api('spesa'); openSpesaStats(); toastUndo('Scontrino eliminato', r.trash); }
     catch (err) { toast(netMsg(err)); }
-  } }]);
+  });
 });
 function itemSub(i) {
   const bits = [];
@@ -1357,14 +1488,28 @@ $('#listsView').addEventListener('click', e => {
   });
   const list = st.lists.find(l => l.id === curList());
   if (t.closest('[data-rename]') && list) return ask('Rinomina lista', list.name, name => listOp(() => { list.name = name; }, saveLists));
-  if (t.closest('[data-dellist]') && list) return choose(`Eliminare la lista "${list.name}" con tutte le sue voci?`, [{
-    label: 'Elimina lista', danger: true,
-    act: () => listOp(() => { st.lists = st.lists.filter(l => l.id !== list.id); st.items = st.items.filter(i => i.list !== list.id); },
-      () => api('lists?id=' + encodeURIComponent(list.id), { method: 'DELETE' })),
-  }]);
-  if (t.closest('[data-clear]') && list) return listOp(
-    () => { st.items = st.items.filter(i => !(i.list === list.id && i.done)); },
-    () => api('items/clear?list=' + encodeURIComponent(list.id), { method: 'POST', body: '{}' }));
+  if (t.closest('[data-dellist]') && list) {
+    const all = st.items.filter(i => i.list === list.id), open = all.filter(i => !i.done).length;
+    return confirmDialog({
+      title: `Eliminare la lista «${list.name}»?`,
+      text: (all.length ? `Contiene ${all.length} ${all.length === 1 ? 'voce' : 'voci'}${open ? `, ${open} ancora da fare` : ''}. ` : 'La lista è vuota. ') + 'Potrai recuperarla dal Cestino per 30 giorni.',
+      ok: 'Elimina lista',
+    }).then(yes => {
+      if (!yes) return;
+      let trash = '';
+      listOp(() => { st.lists = st.lists.filter(l => l.id !== list.id); st.items = st.items.filter(i => i.list !== list.id); },
+        async () => { trash = (await api('lists?id=' + encodeURIComponent(list.id), { method: 'DELETE' })).trash; })
+        .then(() => trash && toastUndo(`Lista «${list.name}» eliminata`, trash));
+    });
+  }
+  if (t.closest('[data-clear]') && list) {
+    let trash = '';
+    const n = st.items.filter(i => i.list === list.id && i.done).length;
+    return listOp(
+      () => { st.items = st.items.filter(i => !(i.list === list.id && i.done)); },
+      async () => { trash = (await api('items/clear?list=' + encodeURIComponent(list.id), { method: 'POST', body: '{}' })).trash; })
+      .then(() => trash && toastUndo(`${n} ${n === 1 ? 'voce completata eliminata' : 'voci completate eliminate'}`, trash));
+  }
   const row = t.closest('[data-item]'); if (!row) return;
   const item = st.items.find(i => i._key === row.dataset.item); if (!item) return;
   if (t.closest('[data-toggle]')) return listOp(() => { item.done = !item.done; item.doneAt = item.done ? Date.now() : 0; }, () => saveItem({ ...item }));
@@ -1426,7 +1571,9 @@ IF.addEventListener('submit', e => {
 $('#itemDel').onclick = () => {
   const it = itemEditing; if (!it) return;
   closeSheet($('#itemSheet'));
-  listOp(() => { st.items = st.items.filter(i => i !== it); }, () => api('items?key=' + encodeURIComponent(it._key), { method: 'DELETE' }));
+  let trash = '';
+  listOp(() => { st.items = st.items.filter(i => i !== it); }, async () => { trash = (await api('items?key=' + encodeURIComponent(it._key), { method: 'DELETE' })).trash; })
+    .then(() => trash && toastUndo('Voce eliminata', trash));
 };
 $('#addDetailed').onclick = () => {
   const input = $('#addItemForm').entry, text = input.value.trim();
@@ -1550,7 +1697,7 @@ $('#chatList').addEventListener('click', e => {
   if (m.text) opts.push({ label: 'Crea una cosa da fare', act: () => openItem(null, { text: m.text.slice(0, 200), list: curList() }) });
   if (m.deviceId === deviceId) opts.push({ label: 'Elimina messaggio', danger: true, act: async () => {
     const before = st.msgs; st.msgs = st.msgs.filter(x => x !== m); renderChat(false);
-    try { await api('messages?key=' + encodeURIComponent(m._key), { method: 'DELETE' }); persist(); }
+    try { const r = await api('messages?key=' + encodeURIComponent(m._key), { method: 'DELETE' }); persist(); toastUndo('Messaggio eliminato', r.trash); }
     catch (err) { st.msgs = before; renderChat(false); toast(netMsg(err)); }
   } });
   if (opts.length) choose(m.text ? `"${m.text.length > 60 ? m.text.slice(0, 60) + '…' : m.text}"` : 'Messaggio', opts);

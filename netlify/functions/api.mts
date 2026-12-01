@@ -3,7 +3,8 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import { store, readPrefix, subKey, vapidPublicKey, sendPush } from "../lib/shared.mts";
 import {
   DEFAULT_SETTINGS, DEFAULT_LISTS, LIST_ID_RE, ITEM_KEY_RE, MONTH_RE, KEY_RE, RECEIPT_KEY_RE,
-  str, norm, readSpans, saveEvent, listRaces, notifyChange, saveItem, postMessage, shoppingInsights, familyTz, todayIn, type Actor,
+  str, norm, readSpans, saveEvent, listRaces, getLists,
+  toTrash, listTrash, restoreTrash, restoreLists, listBackups, restoreFromBackup, notifyChange, saveItem, postMessage, shoppingInsights, familyTz, todayIn, type Actor,
 } from "../lib/data.mts";
 
 // Tutti i dati stanno in un unico store privato del sito.
@@ -91,11 +92,13 @@ export default async (req: Request, context: Context) => {
     if (route === "events" && req.method === "DELETE") {
       const key = url.searchParams.get("key") || "";
       if (!KEY_RE.test(key)) return json({ error: "Chiave non valida" }, 400);
-      const old = await s.get(key, { type: "json" });
+      const old = (await s.get(key, { type: "json" })) as any;
+      if (!old) return json({ ok: true });
+      const trash = await toTrash({ type: "event", label: `${old.title} · ${old.date}`, by: actorOf(req).name, data: { key, value: old } });
       await s.delete(key);
       await s.delete("remcache");
-      if (old) await later(context, notifyChange(actorOf(req), "del", old));
-      return json({ ok: true });
+      await later(context, notifyChange(actorOf(req), "del", old));
+      return json({ ok: true, trash });
     }
 
     // ---------- ricerca in tutti gli impegni ----------
@@ -131,8 +134,9 @@ export default async (req: Request, context: Context) => {
       if (!/^msg\/\d{14}-[a-z0-9-]{6,40}$/.test(key)) return json({ error: "Messaggio non valido" }, 400);
       const msg = (await s.get(key, { type: "json" })) as any;
       if (msg && msg.deviceId && msg.deviceId !== req.headers.get("x-device")) return json({ error: "Puoi eliminare solo i tuoi messaggi" }, 403);
+      const trash = msg ? await toTrash({ type: "message", label: str(msg.text, 60) || "Messaggio", by: actorOf(req).name, data: { key, value: msg } }) : "";
       await s.delete(key);
-      return json({ ok: true });
+      return json({ ok: true, trash });
     }
 
     // ---------- notifiche ----------
@@ -198,12 +202,15 @@ export default async (req: Request, context: Context) => {
       const id = url.searchParams.get("id") || "";
       if (!LIST_ID_RE.test(id)) return json({ error: "Lista non valida" }, 400);
       const current = ((await s.get("lists", { type: "json" })) as any[]) || DEFAULT_LISTS;
+      const meta = current.find((l) => l.id === id) || { id, name: "Lista" };
+      const items = (await readPrefix(`li/${id}/`)) as any[];
+      // prima nel cestino, poi si elimina
+      const trash = await toTrash({ type: "list", label: meta.name, by: actorOf(req).name, data: { lists: [meta], items } });
       const lists = current.filter((l) => l.id !== id);
       await s.setJSON("lists", lists);
-      const { blobs } = await s.list({ prefix: `li/${id}/` });
-      await Promise.all(blobs.map((b) => s.delete(b.key)));
+      await Promise.all(items.map((i) => s.delete(i._key)));
       await s.delete("remcache");
-      return json({ lists });
+      return json({ lists, trash });
     }
 
     if (route === "items" && req.method === "POST") {
@@ -213,9 +220,13 @@ export default async (req: Request, context: Context) => {
     if (route === "items" && req.method === "DELETE") {
       const key = url.searchParams.get("key") || "";
       if (!ITEM_KEY_RE.test(key)) return json({ error: "Voce non valida" }, 400);
+      const item = (await s.get(key, { type: "json" })) as any;
+      if (!item) return json({ ok: true });
+      const meta = (await getLists()).find((l) => l.id === item.list) || { id: item.list, name: "Lista" };
+      const trash = await toTrash({ type: "items", label: item.text, by: actorOf(req).name, data: { lists: [meta], items: [item] } });
       await s.delete(key);
       await s.delete("remcache");
-      return json({ ok: true });
+      return json({ ok: true, trash });
     }
 
     if (route === "items/clear" && req.method === "POST") {
@@ -223,8 +234,11 @@ export default async (req: Request, context: Context) => {
       if (!LIST_ID_RE.test(list)) return json({ error: "Lista non valida" }, 400);
       const items = (await readPrefix(`li/${list}/`)) as any[];
       const done = items.filter((i) => i.done);
+      if (!done.length) return json({ deleted: 0 });
+      const meta = (await getLists()).find((l) => l.id === list) || { id: list, name: "Lista" };
+      const trash = await toTrash({ type: "items", label: `Completati di «${meta.name}»`, by: actorOf(req).name, data: { lists: [meta], items: done } });
       await Promise.all(done.map((i) => s.delete(i._key)));
-      return json({ deleted: done.length });
+      return json({ deleted: done.length, trash });
     }
 
     if (route === "gare" && req.method === "GET") {
@@ -245,8 +259,33 @@ export default async (req: Request, context: Context) => {
     if (route === "receipts" && req.method === "DELETE") {
       const key = url.searchParams.get("key") || "";
       if (!RECEIPT_KEY_RE.test(key)) return json({ error: "Scontrino non valido" }, 400);
+      const r = (await s.get(key, { type: "json" })) as any;
+      const trash = r ? await toTrash({ type: "receipt", label: `Scontrino ${r.store || ""} ${r.date}`.replace(/\s+/g, " "), by: actorOf(req).name, data: { key, value: r } }) : "";
       await s.delete(key);
-      return json({ ok: true });
+      return json({ ok: true, trash });
+    }
+
+    // ---------- cestino, ripristino e backup ----------
+    if (route === "trash" && req.method === "GET") {
+      return json({ entries: await listTrash(), backups: await listBackups() });
+    }
+
+    if (route === "trash/restore" && req.method === "POST") {
+      const key = url.searchParams.get("key") || "";
+      if (!/^trash\/\d{14}-[a-z0-9-]{8}$/.test(key)) return json({ error: "Elemento non valido" }, 400);
+      return json(await restoreTrash(key));
+    }
+
+    // Ripristino di liste da una copia rimasta su un telefono (non sovrascrive niente)
+    if (route === "restore/lists" && req.method === "POST") {
+      const body = await req.json();
+      return json(await restoreLists(Array.isArray(body.lists) ? body.lists.slice(0, 30) : [], Array.isArray(body.items) ? body.items.slice(0, 2000) : []));
+    }
+
+    if (route === "backups/restore" && req.method === "POST") {
+      const date = url.searchParams.get("date") || "";
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: "Data non valida" }, 400);
+      return json(await restoreFromBackup(date));
     }
 
     if (route === "settings" && req.method === "PUT") {
